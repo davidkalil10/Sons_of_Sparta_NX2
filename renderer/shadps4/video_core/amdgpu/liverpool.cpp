@@ -1579,6 +1579,23 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
         switch (type) {
         default:
         case 0: {
+            // Sons of Sparta (Unity PS4): sceGnmSetPsShader's CB_SHADER_MASK (0x8f) header
+            // occasionally arrives as 0x00000001 followed by [0x0000008f, mask, 0xc00a1000...].
+            // Dropping the rest of the command buffer loses the trailing GPU fence label, causing
+            // Unity's ring allocator to leak 16 MiB every ~53 frames until 4.5 GiB direct-memory OOM.
+            // Recover the 3-dword SetContextReg(0x8f, mask) packet and continue executing the buffer.
+            if (!cp_cursor && dcb.size() >= 3 && header->raw == 0x00000001u && dcb[1] == 0x8fu) {
+                regs.color_shader_mask.raw = dcb[2];
+                pipe_dirty = true;
+                static std::atomic<u32> recovered{0};
+                if (recovered.fetch_add(1, std::memory_order_relaxed) < 8) {
+                    LOG_WARNING(Render,
+                                "PM4 header 0x00000001 before CB_SHADER_MASK (0x8f={:#x}): recovered 3 dwords",
+                                dcb[2]);
+                }
+                dcb = NextPacket(dcb, 3);
+                continue;
+            }
             // bbport: a dword that is not a type 2 or 3 header (a command buffer the game was
             // already reusing) stopped the whole game. The rest of this buffer is dropped instead
             // and the loop ends normally, so the submission's cleanup still runs; the first 16
