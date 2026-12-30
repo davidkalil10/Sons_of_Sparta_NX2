@@ -55,6 +55,11 @@ extern void bbcpu_st2r(void);
 extern void bbcpu_st4r(void);
 extern void bbcpu_st8r(void);
 extern void bbcpu_note(void);
+extern void bb_spin_wait(void);
+extern __int128 __divti3(__int128, __int128);
+extern unsigned __int128 __udivti3(unsigned __int128, unsigned __int128);
+extern __int128 __modti3(__int128, __int128);
+extern unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 
 typedef struct {
     const char *name;
@@ -72,9 +77,14 @@ static const SosImport sos_imports[] = {
     {"bbcpu_st1r",           (const void *)bbcpu_st1r},
     {"bbcpu_st2r",           (const void *)bbcpu_st2r},
     {"bbcpu_st4r",           (const void *)bbcpu_st4r},
-    {"bbcpu_st8r",           (const void *)bbcpu_st8r},
-    {"bbcpu_note",           (const void *)bbcpu_note},
-    {"memcpy",               (const void *)memcpy},
+    {"bbcpu_st8r",            (const void *)bbcpu_st8r},
+    {"bbcpu_note",            (const void *)bbcpu_note},
+    {"bb_spin_wait",          (const void *)bb_spin_wait},
+    {"__divti3",              (const void *)__divti3},
+    {"__udivti3",             (const void *)__udivti3},
+    {"__modti3",              (const void *)__modti3},
+    {"__umodti3",             (const void *)__umodti3},
+    {"memcpy",                (const void *)memcpy},
     {"memmove",              (const void *)memmove},
     {"memset",               (const void *)memset},
     {"memcmp",               (const void *)memcmp},
