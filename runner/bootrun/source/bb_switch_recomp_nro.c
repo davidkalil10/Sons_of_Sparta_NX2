@@ -61,6 +61,19 @@ extern unsigned __int128 __udivti3(unsigned __int128, unsigned __int128);
 extern __int128 __modti3(__int128, __int128);
 extern unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 
+static void *sos_memcpy_chk(void *dst, const void *src, size_t len, size_t dstlen) {
+    (void)dstlen;
+    return memcpy(dst, src, len);
+}
+static void *sos_memmove_chk(void *dst, const void *src, size_t len, size_t dstlen) {
+    (void)dstlen;
+    return memmove(dst, src, len);
+}
+static void *sos_memset_chk(void *dst, int c, size_t len, size_t dstlen) {
+    (void)dstlen;
+    return memset(dst, c, len);
+}
+
 typedef struct {
     const char *name;
     const void *addr;
@@ -85,8 +98,11 @@ static const SosImport sos_imports[] = {
     {"__modti3",              (const void *)__modti3},
     {"__umodti3",             (const void *)__umodti3},
     {"memcpy",                (const void *)memcpy},
-    {"memmove",              (const void *)memmove},
-    {"memset",               (const void *)memset},
+    {"__memcpy_chk",          (const void *)sos_memcpy_chk},
+    {"memmove",               (const void *)memmove},
+    {"__memmove_chk",         (const void *)sos_memmove_chk},
+    {"memset",                (const void *)memset},
+    {"__memset_chk",          (const void *)sos_memset_chk},
     {"memcmp",               (const void *)memcmp},
     {"sqrt",                 (const void *)sqrt},
     {"sqrtf",                (const void *)sqrtf},

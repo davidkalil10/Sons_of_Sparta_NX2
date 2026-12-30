@@ -102,7 +102,7 @@ rm -f "$OBJ"/*.o
 # Note: -fPIC and NO -DBB_RECOMP_STORE_STUBS so all runtime calls/globals resolve cleanly via GOT/PLT.
 # Also -fno-plt is omitted so external calls use standard .plt / R_AARCH64_JUMP_SLOT.
 FLAGS="-mcpu=cortex-a78c+crypto -fPIC -O2 -g0 -std=gnu11 -ffp-contract=off -fno-strict-aliasing
- -fno-stack-protector -fomit-frame-pointer -fno-asynchronous-unwind-tables
+ -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector -fomit-frame-pointer -fno-asynchronous-unwind-tables
  -fvisibility=hidden -w -D__SWITCH__ -D__SWITCH2__ -DZYAN_NO_LIBC=1 -DBB_RECOMP_INLINE_FLAGS -DBB_RECOMP_INLINE_LOADS
  -DBB_RECOMP_VECTOR_TYPES -DBB_RECOMP_STACK_FAST -DBB_RECOMP_VECTOR_RELAXED
  -DBB_RECOMP_VECTOR_HALVES -DBB_RECOMP_HIDDEN -DZYDIS_STATIC_BUILD"
