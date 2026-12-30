@@ -2066,6 +2066,7 @@ int main(int argc, char **argv)
     // Keep JIT active alongside optional AOT game.nro so non-recompiled PRX/cold functions stay fast.
     setenv("BB_JIT", "1", 0);
     setenv("BB_RECOMP_NRO", BB_DIR "/game.nro", 0);
+    setenv("BB_LSFG_DLL", BB_DIR "/Lossless.dll", 0);
     setenv("BB_RECOMP_TARGETS", "1", 0);
     bbcpu_recomp_load((uint64_t)(uintptr_t)image);
     report("CPU: JIT/interpreter registered; entering PS4 startup\n");

@@ -24,7 +24,8 @@ include_dirs = [compat, here, here/'shim', here/'layer', here/'games', here/'cp'
     third/'vma/include', third/'robin-map/include', third/'xxhash', third/'SDL3/include',
     sdk/'libounce/include', sdk/'portlibs/switch2/include',
     root/'runner/runtime/src', root/'runner/bbcpu/src', root/'runner/memory',
-    third/'zydis/include', third/'zydis/dependencies/zycore/include']
+    third/'zydis/include', third/'zydis/dependencies/zycore/include',
+    third/'lsfg-vk/bridge']
 include_dirs += sorted((third/'boost/libs').glob('*/include'))
 
 def sources():
@@ -38,6 +39,10 @@ def sources():
     srcs += [here/'bridge'/n for n in ('bb_switch_desktop_stubs.cpp', 'bb_switch_crash_hooks.cpp',
              'bb_switch_prompts.cpp', 'bb_switch_trophy_popup.cpp', 'bb_switch_shared_font.c',
              'bb_switch_perf_overlay.cpp', 'bb_switch_display_rate.c')]
+    lsfg = third/'lsfg-vk'
+    srcs += [lsfg/'bridge/lsfg_bridge.cpp',
+             *(lsfg/'lsfg-vk-common/src').rglob('*.cpp'),
+             *(lsfg/'lsfg-vk-backend/src').rglob('*.cpp')]
     return sorted(srcs + [compat/'bbswitch_compat.c'])
 
 flags = ['-mcpu=cortex-a78c+crypto', '-mtp=soft', '-ftls-model=local-exec', '-fPIE', '-ffunction-sections',
@@ -52,7 +57,19 @@ def build(src):
     rel = src.relative_to(root); obj = obj_of(src); obj.parent.mkdir(parents=True, exist_ok=True)
     cxx = src.suffix in ('.cpp', '.cc')
     cc = str(sdk/('devkitA64/bin/aarch64-none-elf-' + ('g++' if cxx else 'gcc')))
-    extra = ['-std=gnu++23', '-include', str(here/'shim/bbport_arm64_compat.h')] if cxx else ['-std=gnu11']
+    is_lsfg = 'third_party/lsfg-vk' in rel.as_posix()
+    if is_lsfg:
+        lsfg = third/'lsfg-vk'
+        extra = ['-std=gnu++20', '-fexceptions', '-DUSE_VULKAN=1', '-DVK_NO_PROTOTYPES=1',
+                 '-DLSFG_VITA3K_STATIC_VULKAN_LOADER=1', '-Dvk=lsfg_internal_vk',
+                 '-I' + str(lsfg/'bridge'),
+                 '-I' + str(lsfg/'lsfg-vk-common/include'),
+                 '-I' + str(lsfg/'lsfg-vk-backend/include'),
+                 '-I' + str(lsfg/'lsfg-vk-backend/src')]
+    elif cxx:
+        extra = ['-std=gnu++23', '-include', str(here/'shim/bbport_arm64_compat.h')]
+    else:
+        extra = ['-std=gnu11']
     cmd = [cc, *extra, *flags, *['-I' + str(d) for d in include_dirs], '-c', str(src), '-o', str(obj)]
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     log = out/'log'/rel.with_suffix('.log'); log.parent.mkdir(parents=True, exist_ok=True); log.write_text(p.stdout)

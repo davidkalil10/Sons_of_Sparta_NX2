@@ -4,8 +4,10 @@
 #include "bbport_switch_step.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <string>
+#include "lsfg_bridge.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
@@ -97,6 +99,66 @@ void Swapchain::Create(u32 width_, u32 height_) {
 
     SetupImages();
     RefreshSemaphores();
+
+    // Optional LSFG-VK 2x frame generation using user-supplied Lossless.dll.
+    const char* lsfg_env = std::getenv("BB_LSFG");
+    const bool lsfg_enabled = !(lsfg_env && lsfg_env[0] == '0');
+    if (lsfg_enabled && !lsfg_failed && !images.empty()) {
+        const char* candidates[] = {
+            std::getenv("BB_LSFG_DLL"),
+            "sdmc:/switch/sons-of-sparta-nx2/Lossless.dll",
+            "sdmc:/switch/Lossless.dll",
+            "sdmc:/switch/vita3k/Lossless.dll",
+            "sdmc:/Lossless.dll",
+        };
+        const char* dll_path = nullptr;
+        for (const char* p : candidates) {
+            if (!p || !*p) continue;
+            if (FILE* f = std::fopen(p, "rb")) {
+                std::fclose(f);
+                dll_path = p;
+                break;
+            }
+        }
+        if (dll_path) {
+            std::vector<VkImage> raw_images;
+            raw_images.reserve(images.size());
+            for (const auto& img : images) {
+                raw_images.push_back(static_cast<VkImage>(img));
+            }
+            float flow_scale = 0.25f;
+            if (const char* fs = std::getenv("BB_LSFG_FLOW")) {
+                const float parsed = std::strtof(fs, nullptr);
+                if (parsed >= 0.125f && parsed <= 0.5f) {
+                    flow_scale = parsed;
+                }
+            }
+            const LsfgNxCreateInfo ci = {
+                .instance = static_cast<VkInstance>(instance.GetInstance()),
+                .physical_device = static_cast<VkPhysicalDevice>(instance.GetPhysicalDevice()),
+                .device = static_cast<VkDevice>(instance.GetDevice()),
+                .queue = static_cast<VkQueue>(instance.GetPresentQueue()),
+                .queue_family_index = instance.GetPresentQueueFamilyIndex(),
+                .get_instance_proc_addr = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr,
+                .swapchain = static_cast<VkSwapchainKHR>(swapchain),
+                .extent = static_cast<VkExtent2D>(extent),
+                .swapchain_images = raw_images.data(),
+                .swapchain_image_count = static_cast<uint32_t>(raw_images.size()),
+                .shader_dll_path = dll_path,
+                .flow_scale = flow_scale,
+                .performance_mode = true,
+            };
+            lsfg_runtime = lsfg_nx_create(&ci);
+            if (lsfg_runtime) {
+                std::printf("Swapchain: LSFG-VK 2x frame generation ACTIVE (%s, flow=%.2f, %ux%u)\n",
+                            dll_path, flow_scale, extent.width, extent.height);
+            } else {
+                lsfg_failed = true;
+                std::printf("Swapchain: LSFG-VK init failed for %s (continuing without frame gen)\n",
+                            dll_path);
+            }
+        }
+    }
 }
 
 void Swapchain::Recreate(u32 width_, u32 height_) {
@@ -164,7 +226,40 @@ bool Swapchain::Present() {
     };
 
     BB_SWITCH_STEP_FIRST(3, "swapchain: vkQueuePresentKHR");
-    auto result = instance.GetPresentQueue().presentKHR(present_info);
+    vk::Result result = vk::Result::eSuccess;
+    bool presented_by_lsfg = false;
+    if (lsfg_runtime) {
+        const VkSemaphore wait_sem = static_cast<VkSemaphore>(present_ready[image_index]);
+        const VkSwapchainKHR raw_sc = static_cast<VkSwapchainKHR>(swapchain);
+        const VkPresentInfoKHR raw_info = {
+            .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            .pNext = nullptr,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &wait_sem,
+            .swapchainCount = 1,
+            .pSwapchains = &raw_sc,
+            .pImageIndices = &image_index,
+            .pResults = nullptr,
+        };
+        VkResult raw_res = VK_SUCCESS;
+        if (lsfg_nx_present(lsfg_runtime, static_cast<VkQueue>(instance.GetPresentQueue()),
+                            &raw_info, &raw_res)) {
+            result = static_cast<vk::Result>(raw_res);
+            if (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR ||
+                result == vk::Result::eErrorOutOfDateKHR) {
+                presented_by_lsfg = true;
+            } else {
+                std::printf("Swapchain: LSFG-VK present error (%d), disabling frame gen\n",
+                            static_cast<int>(raw_res));
+                lsfg_nx_destroy(lsfg_runtime);
+                lsfg_runtime = nullptr;
+                lsfg_failed = true;
+            }
+        }
+    }
+    if (!presented_by_lsfg) {
+        result = instance.GetPresentQueue().presentKHR(present_info);
+    }
     BB_SWITCH_STEP_FIRST(3, "swapchain: presented");
     if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
         needs_recreation = true;
@@ -296,6 +391,11 @@ void Swapchain::Destroy() {
     if (wait_result != vk::Result::eSuccess) {
         LOG_WARNING(Render_Vulkan, "Failed to wait for device to become idle: {}",
                     vk::to_string(wait_result));
+    }
+
+    if (lsfg_runtime) {
+        lsfg_nx_destroy(lsfg_runtime);
+        lsfg_runtime = nullptr;
     }
 
     for (auto& image_view : images_view) {

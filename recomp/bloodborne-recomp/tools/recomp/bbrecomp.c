@@ -705,8 +705,10 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
     case M(ADDSS): case M(VADDSS): case M(SUBSS): case M(VSUBSS): case M(MULSS): case M(VMULSS):
     case M(DIVSS): case M(VDIVSS): case M(MINSS): case M(VMINSS): case M(MAXSS): case M(VMAXSS):
     case M(ADDPD): case M(VADDPD): case M(SUBPD): case M(VSUBPD): case M(MULPD): case M(VMULPD):
-    case M(DIVPD): case M(VDIVPD): case M(ADDSD): case M(VADDSD): case M(SUBSD): case M(VSUBSD):
-    case M(MULSD): case M(VMULSD): case M(DIVSD): case M(VDIVSD): {
+    case M(DIVPD): case M(VDIVPD): case M(MINPD): case M(VMINPD): case M(MAXPD): case M(VMAXPD):
+    case M(ADDSD): case M(VADDSD): case M(SUBSD): case M(VSUBSD):
+    case M(MULSD): case M(VMULSD): case M(DIVSD): case M(VDIVSD):
+    case M(MINSD): case M(VMINSD): case M(MAXSD): case M(VMAXSD): {
         const char *name = ZydisMnemonicGetString((ZydisMnemonic)m);
         const char *base = name[0] == 'v' ? name + 1 : name;
         const int dbl = base[strlen(base) - 1] == 'd', scalar = base[strlen(base) - 2] == 's';
@@ -739,6 +741,10 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
     case M(PCMPEQB): case M(VPCMPEQB): return vbinary(off, in, w, w, 1, "rr.b[i] = a.b[i] == b.b[i] ? 0xff : 0;");
     case M(PCMPEQD): case M(VPCMPEQD): return vbinary(off, in, w / 4, w, 1, "rr.d[i] = a.d[i] == b.d[i] ? ~0u : 0;");
     case M(PCMPEQQ): case M(VPCMPEQQ): return vbinary(off, in, w / 8, w, 1, "rr.q[i] = a.q[i] == b.q[i] ? ~0ull : 0;");
+    case M(ADDSUBPS): case M(VADDSUBPS):
+        return vbinary(off, in, w / 4, w, 0, "rr.f[i] = (i & 1) ? (a.f[i] + b.f[i]) : (a.f[i] - b.f[i]);");
+    case M(ADDSUBPD): case M(VADDSUBPD):
+        return vbinary(off, in, w / 8, w, 0, "rr.fd[i] = (i & 1) ? (a.fd[i] + b.fd[i]) : (a.fd[i] - b.fd[i]);");
     case M(HADDPS): case M(VHADDPS): case M(HSUBPS): case M(VHSUBPS): {
         const char *op = (m == M(HADDPS) || m == M(VHADDPS)) ? "+" : "-";
         const Str body = str("const float *x = a.f + i * 4, *y = b.f + i * 4; rr.f[i * 4] = x[0] %s x[1]; "
@@ -1084,9 +1090,10 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
         emit(" %s }\n", s.s);
         return 1;
     }
-    case M(PTEST): case M(VPTEST): case M(VTESTPS): {
+    case M(PTEST): case M(VPTEST): case M(VTESTPS): case M(VTESTPD): {
         if (!vread(off, in, &in->op[0], &a) || !vread(off, in, &in->op[1], &b)) return 0;
-        const uint64_t lane = m == M(VTESTPS) ? UINT64_C(0x8000000080000000) : ~UINT64_C(0);
+        const uint64_t lane = m == M(VTESTPS) ? UINT64_C(0x8000000080000000)
+                            : m == M(VTESTPD) ? UINT64_C(0x8000000000000000) : ~UINT64_C(0);
         emit("{ const BbVec a = %s, b = %s; uint64_t and_ = 0, andn = 0; for (int i = 0; i < %d; ++i) { and_ |= a.q[i] & b.q[i] & 0x%" PRIx64 "ull; "
              "andn |= ~a.q[i] & b.q[i] & 0x%" PRIx64 "ull; } c->flags = (" FLAGS_NOW " & ~(uint64_t)F_ARITH) | (and_ ? 0 : F_ZF) | (andn ? 0 : F_CF); "
              "fk = FK_CPU; }\n", a.s, b.s, w / 8, lane, lane);

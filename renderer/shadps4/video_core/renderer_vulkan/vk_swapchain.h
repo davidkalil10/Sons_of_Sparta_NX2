@@ -11,6 +11,8 @@
 #include "video_core/renderer_backend/swapchain.h"
 #include "video_core/renderer_vulkan/vk_common.h"
 
+struct LsfgNxRuntime;
+
 namespace Frontend {
 class WindowSDL;
 }
@@ -167,6 +169,8 @@ private:
     bool zero_extent = false; ///< bbport: the surface was 0x0 (minimised) at the last Create
     bool needs_hdr = false;    // The game requested HDR swapchain
     bool supports_hdr = false; // SC supports HDR output
+    LsfgNxRuntime* lsfg_runtime = nullptr;
+    bool lsfg_failed = false;
 };
 
 } // namespace Vulkan
