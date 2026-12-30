@@ -2060,6 +2060,12 @@ int main(int argc, char **argv)
     if (bb_switch_cpu_register(&stage.boot, image, traps, trap_bytes,
                                error, sizeof(error))) goto done;
     (void)route_new_delete;
+    // Plain vector loads/stores in JIT (matches bbrecomp -DBB_RECOMP_VECTOR_RELAXED and GowIIINx2):
+    // avoids full ARM64 dmb ish/ishld barriers on every SSE/float access in Unity.
+    setenv("BB_JIT_VEC_PLAIN", "1", 0);
+    // Keep JIT active alongside optional AOT game.nro so non-recompiled PRX/cold functions stay fast.
+    setenv("BB_JIT", "1", 0);
+    setenv("BB_RECOMP_NRO", BB_DIR "/game.nro", 0);
     setenv("BB_RECOMP_TARGETS", "1", 0);
     bbcpu_recomp_load((uint64_t)(uintptr_t)image);
     report("CPU: JIT/interpreter registered; entering PS4 startup\n");

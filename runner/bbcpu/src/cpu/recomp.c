@@ -14,6 +14,7 @@
 /* No dynamic loading on Horizon. The generated library is linked into the NRO
  * (libbbrecomp-switch.a); without it the weak symbol is null and the interpreter runs everything. */
 extern const RcFunction *bb_recomp_init(const RcApi *api, size_t *count) __attribute__((weak));
+extern RcInit bb_switch_recomp_nro_init(const char *path) __attribute__((weak));
 /* newlib's setjmp/longjmp save no signal mask, like the BSD _setjmp/_longjmp used below. */
 #define _setjmp setjmp
 #define _longjmp longjmp
@@ -1029,12 +1030,19 @@ void bbcpu_recomp_load(uint64_t image_base) {
     }
 #endif
 #ifdef __SWITCH__
-    /* The library is linked in; BB_RECOMP_LIB=0 turns it off. */
+    /* Either linked statically or loaded dynamically from BB_RECOMP_NRO (game.nro); BB_RECOMP_LIB=0 turns it off. */
     const char *path = "linked";
     const char *off_switch = getenv("BB_RECOMP_LIB");
-    const RcInit init = (off_switch && off_switch[0] == '0') ? NULL : bb_recomp_init;
+    RcInit init = (off_switch && off_switch[0] == '0') ? NULL : bb_recomp_init;
+    if (!init && !(off_switch && off_switch[0] == '0') && bb_switch_recomp_nro_init) {
+        const char *nro_path = getenv("BB_RECOMP_NRO");
+        if (nro_path && *nro_path) {
+            init = bb_switch_recomp_nro_init(nro_path);
+            if (init) path = nro_path;
+        }
+    }
     if (!init) {
-        puts("CPU: recompiled module absent or off; running with the interpreter");
+        puts("CPU: recompiled module absent or off; running with JIT/interpreter");
         return;
     }
 #else

@@ -32,6 +32,7 @@ add_executable(bloodborne-ounce
     source/main.c
     source/crash_report.c
     source/bb_switch_natives.c
+    source/bb_switch_recomp_nro.c
     ../boot/boot_stage.c
     ../boot/bb_frame_rate.c
     ../boot/bb_config.c
