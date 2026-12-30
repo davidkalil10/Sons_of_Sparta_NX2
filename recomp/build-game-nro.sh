@@ -13,17 +13,29 @@ OUT=${2:-$root/build/recomp-sos/game.nro}
 FUNC_LIST=${3:-}
 
 : "${DEVKITPRO:=/opt/devkitpro}"
-BIN=$DEVKITPRO/devkitA64/bin/aarch64-none-elf-
+if [[ -x "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" ]]; then
+    BIN=$DEVKITPRO/devkitA64/bin/aarch64-none-elf-
+elif command -v aarch64-none-elf-gcc >/dev/null 2>&1; then
+    BIN=aarch64-none-elf-
+elif command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+    BIN=aarch64-linux-gnu-
+else
+    echo "Missing aarch64-none-elf-gcc (devkitA64) or aarch64-linux-gnu-gcc" >&2
+    exit 1
+fi
 GCC=${BIN}gcc
 LD=${BIN}ld
 NM=${BIN}nm
-ELF2NRO=$DEVKITPRO/tools/bin/elf2nro
-[[ -x $GCC && -x $LD && -x $ELF2NRO ]] || {
-    echo "Missing devkitA64 / elf2nro under DEVKITPRO=$DEVKITPRO" >&2
+if [[ -x "$DEVKITPRO/tools/bin/elf2nro" ]]; then
+    ELF2NRO=$DEVKITPRO/tools/bin/elf2nro
+elif command -v elf2nro >/dev/null 2>&1; then
+    ELF2NRO=$(command -v elf2nro)
+else
+    echo "Missing elf2nro (install switch-tools or build switchbrew/switch-tools)" >&2
     exit 1
-}
+fi
 
-W=$root/build/recomp-sos
+W=${WORK_DIR:-$root/build/recomp-sos}
 T=$here/bloodborne-recomp/tools/recomp
 P=$here/passes
 Z=$root/third_party/zydis
@@ -31,13 +43,13 @@ BBCPU=$root/runner/bbcpu/src
 CC=${CC:-cc}
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 6)}
 syslibs=()
-[[ $(uname -s) == Darwin ]] || syslibs=(-lm -lpthread)
+[[ $(uname -s) == Darwin ]] || syslibs=(-lm -lpthread -ldl -latomic)
 
 mkdir -p "$W/host/zydis" "$W/host/bbcpu" "$W/game" "$W/gen" "$W/obj"
 
 if [[ ! -x "$W/host/bbrecomp" || ! -x "$W/host/scan" ]]; then
     echo "1/5 Building host bbrecomp + scan"
-    inc=(-I"$Z/include" -I"$Z/dependencies/zycore/include" -I"$Z/src" -I"$BBCPU" -DZYDIS_STATIC_BUILD -DZYCORE_STATIC_BUILD)
+    inc=(-I"$Z/include" -I"$Z/dependencies/zycore/include" -I"$Z/src" -I"$BBCPU" -D_GNU_SOURCE -DBB_HAVE_BBCPU=1 -DZYDIS_STATIC_BUILD -DZYCORE_STATIC_BUILD)
     H=$W/host
     for f in "$Z"/src/*.c; do
         "$CC" -O2 -w -std=gnu11 "${inc[@]}" -c "$f" -o "$H/zydis/zydis-$(basename "${f%.c}").o"
@@ -88,18 +100,20 @@ echo "4/5 Cross-compiling C to ARM64 PIC objects ($JOBS parallel jobs)"
 OBJ=$W/obj
 rm -f "$OBJ"/*.o
 # Note: -fPIC and NO -DBB_RECOMP_STORE_STUBS so all runtime calls/globals resolve cleanly via GOT/PLT.
-FLAGS="-mcpu=cortex-a78c+crypto -mtp=soft -fPIC -O2 -g0 -std=gnu11 -ffp-contract=off -fno-strict-aliasing
+# Also -fno-plt is omitted so external calls use standard .plt / R_AARCH64_JUMP_SLOT.
+FLAGS="-mcpu=cortex-a78c+crypto -fPIC -O2 -g0 -std=gnu11 -ffp-contract=off -fno-strict-aliasing
+ -fno-stack-protector -fomit-frame-pointer -fno-asynchronous-unwind-tables
  -fvisibility=hidden -w -D__SWITCH__ -D__SWITCH2__ -DZYAN_NO_LIBC=1 -DBB_RECOMP_INLINE_FLAGS -DBB_RECOMP_INLINE_LOADS
  -DBB_RECOMP_VECTOR_TYPES -DBB_RECOMP_STACK_FAST -DBB_RECOMP_VECTOR_RELAXED
- -DBB_RECOMP_VECTOR_HALVES -DBB_RECOMP_HIDDEN -DZYDIS_STATIC_BUILD -I$Z/include -I$Z/dependencies/zycore/include -I$BBCPU"
+ -DBB_RECOMP_VECTOR_HALVES -DBB_RECOMP_HIDDEN -DZYDIS_STATIC_BUILD"
 
 compile_one() {
     local obj=$OBJ/$(basename "${1%.c}").o
     # shellcheck disable=SC2086
-    "$GCC" $FLAGS -c "$1" -o "$obj" || { echo "failed: $1" >&2; return 1; }
+    "$GCC" $FLAGS -I"$Z/include" -I"$Z/dependencies/zycore/include" -I"$BBCPU" -c "$1" -o "$obj" || { echo "failed: $1" >&2; return 1; }
 }
 export -f compile_one
-export GCC FLAGS OBJ
+export GCC FLAGS OBJ Z BBCPU
 ls "$GEN"/recomp*.c | xargs -P "$JOBS" -I{} bash -c 'compile_one "$1"' _ {}
 "$GCC" -fPIC -c "$here/game_nro/start.s" -o "$OBJ/start.o"
 

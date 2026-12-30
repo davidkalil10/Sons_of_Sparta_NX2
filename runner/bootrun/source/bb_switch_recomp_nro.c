@@ -62,10 +62,11 @@ typedef struct {
 } SosImport;
 
 static const SosImport sos_imports[] = {
-    {"bbcpu_write_watch",    &bbcpu_write_watch},
-    {"bbcpu_write_watch_lo", &bbcpu_write_watch_lo},
-    {"bbcpu_write_watch_hi", &bbcpu_write_watch_hi},
-    {"bbcpu_watch_bytes",    bbcpu_watch_bytes},
+    {"bbcpu_write_watch",     &bbcpu_write_watch},
+    {"bbcpu_write_watch_lo",  &bbcpu_write_watch_lo},
+    {"bbcpu_write_watch_hi",  &bbcpu_write_watch_hi},
+    {"bbcpu_write_watch_hit", (const void *)bbcpu_write_watch_hit},
+    {"bbcpu_watch_bytes",     bbcpu_watch_bytes},
     {"bbcpu_watch_filter",   bbcpu_watch_filter},
     {"bbcpu_tsc",            (const void *)bbcpu_tsc},
     {"bbcpu_st1r",           (const void *)bbcpu_st1r},
