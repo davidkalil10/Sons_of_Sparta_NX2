@@ -6,11 +6,11 @@
 #include <stdint.h>
 #include <switch.h>
 
-// 4864 MiB: low 384 + direct 4096 (2x 2 GiB GPU windows so Unity's 1920 MiB GPU heap fits
-// cleanly in window 1 without crossing a boundary) + flexible 384. Leaves 4142 MiB (+688 MiB
-// over Bloodborne's 3454 MiB) to the host heap / Vulkan VRAM.
-#define BB_GUEST_COMPACT_BYTES (UINT64_C(4864) << 20)
-#define BB_GUEST_LOW_BYTES (UINT64_C(384) << 20)
+// 5184 MiB: low 320 + direct 4608 (4.5 GiB matching PS4: window 0 holds type-0 direct pools,
+// window 1 holds Unity's 1920 MiB type-3 GPU heap, window 2 gives +512 MiB for later levels)
+// + flexible 256. Leaves ~3822 MiB (+368 MiB over Bloodborne's 3454 MiB) to host heap / Vulkan.
+#define BB_GUEST_COMPACT_BYTES (UINT64_C(5184) << 20)
+#define BB_GUEST_LOW_BYTES (UINT64_C(320) << 20)
 #define BB_GUEST_IOS_BASE UINT64_C(0x7000000000)
 
 typedef struct {

@@ -5,11 +5,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BB_PS4MEM_LOW_BYTES (UINT64_C(384) << 20)
-// Two full 2 GiB GPU windows (4096 MiB): window 0 holds Unity's type-0 direct allocations
-// (~1 GiB) and window 1 holds its single 1920 MiB type-3 GPU heap without crossing a boundary.
-#define BB_PS4MEM_DIRECT_BYTES (UINT64_C(4096) << 20)
-#define BB_PS4MEM_FLEX_BYTES (UINT64_C(384) << 20)
+#define BB_PS4MEM_LOW_BYTES (UINT64_C(320) << 20)
+// 4608 MiB (4.5 GiB, matching retail PS4 direct memory): window 0 holds type-0 direct pools,
+// window 1 holds Unity's 1920 MiB type-3 GPU heap, and window 2 adds +512 MiB for later areas.
+#define BB_PS4MEM_DIRECT_BYTES (UINT64_C(4608) << 20)
+#define BB_PS4MEM_FLEX_BYTES (UINT64_C(256) << 20)
 
 typedef struct BbSwitchPs4Mem BbSwitchPs4Mem;
 typedef void (*BbSwitchPs4MemLog)(const char *message, void *context);
