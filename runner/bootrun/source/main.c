@@ -725,6 +725,7 @@ typedef struct {
     const char *name;
     u32 top;      // Hz: the rate kept
     u32 max;      // Hz: the highest offered
+    u32 stock;    // Hz: the rate observed at boot
     u32 restores; // how many times the system lowered it
 } ClockWatch;
 static ClockWatch clock_watch[3];
@@ -822,12 +823,34 @@ static void set_rate(const ClockWatch *w, u32 hz)
     clkrstCloseSession(&session);
 }
 
-// Every 2 s the charger is read. Plugged in or pulled out, the clocks go back to the top.
-static void clocks_follow(int charging, int *charging_before)
+static u32 set_and_read_rate(const ClockWatch *w, u32 hz)
 {
-    ClockWatch *cpu = watch_of(PcvModuleId_CpuBus), *gpu = watch_of(PcvModuleId_GPU);
+    ClkrstSession session;
+    if (R_FAILED(clkrstOpenSession(&session, w->id, 3))) return 0;
+    clkrstSetClockRate(&session, hz);
+    u32 now = 0;
+    clkrstGetClockRate(&session, &now);
+    clkrstCloseSession(&session);
+    return now;
+}
+
+// On Switch 2 battery power, requesting CPU 1702 MHz + GPU 1389 MHz trips the hardware
+// power-limit /2 CPU divider, dropping real CPU speed from 1100 MHz stock down to ~850 MHz.
+// On battery, keep GPU at stock and sweep candidate CPU clocks using cpu_check_mhz() to lock
+// onto the highest REAL measured CPU frequency without triggering the /2 divider.
+static void apply_battery_aware_clocks(int charging, const char *reason)
+{
+    ClockWatch *cpu = watch_of(PcvModuleId_CpuBus);
+    ClockWatch *gpu = watch_of(PcvModuleId_GPU);
+    ClockWatch *emc = watch_of(PcvModuleId_EMC);
+    if (emc) {
+        emc->top = emc->max;
+        set_rate(emc, emc->max);
+    }
     if (!cpu) return;
-    if (*charging_before >= 0 && charging >= 0 && charging != *charging_before) {
+
+    if (charging != 0) {
+        // Charging or unknown: run CPU & GPU at full offered max.
         cpu->top = cpu->max;
         set_rate(cpu, cpu->max);
         if (gpu) {
@@ -835,9 +858,64 @@ static void clocks_follow(int charging, int *charging_before)
             set_rate(gpu, gpu->max);
         }
         svcSleepThread(5000000ull);
-        report("Clocks: charger %s, the CPU measured %u MHz at %u MHz: kept\n", charging ? "in" : "out",
-               cpu_check_mhz(), cpu->max / 1000000u);
+        report("Clocks (%s, charger): CPU %u MHz (real %u MHz), GPU %u MHz\n", reason,
+               cpu->max / 1000000u, cpu_check_mhz(), gpu ? gpu->max / 1000000u : 0u);
+        return;
     }
+
+    // Battery mode: keep GPU at stock (Sons of Sparta is CPU-bound) so power budget stays on CPU.
+    if (gpu) {
+        gpu->top = gpu->stock;
+        set_rate(gpu, gpu->stock);
+    }
+
+    const u32 sweep_mhz[] = {
+        cpu->max / 1000000u, 1600, 1500, 1400, 1300, 1200, 1100, 1020, cpu->stock / 1000000u
+    };
+    u32 best_hz = cpu->stock;
+    unsigned best_real = 0;
+    char log_buf[384] = "";
+    size_t used = 0;
+
+    for (size_t i = 0; i < sizeof(sweep_mhz) / sizeof(sweep_mhz[0]); ++i) {
+        const u32 mhz = sweep_mhz[i];
+        if (!mhz || mhz * 1000000u > cpu->max) continue;
+        // Skip duplicates in sweep_mhz.
+        bool dup = false;
+        for (size_t j = 0; j < i; ++j)
+            if (sweep_mhz[j] == mhz) { dup = true; break; }
+        if (dup) continue;
+
+        const u32 hz = (mhz == cpu->max / 1000000u) ? cpu->max : mhz * 1000000u;
+        const u32 now = set_and_read_rate(cpu, hz);
+        svcSleepThread(8000000ull);
+        const unsigned real = cpu_check_mhz();
+        if (used < sizeof(log_buf) - 24)
+            used += (size_t)snprintf(log_buf + used, sizeof(log_buf) - used, "%s%u->%u",
+                                     used ? ", " : "", (now ? now : hz) / 1000000u, real);
+        // Prefer strictly higher real MHz; on near-tie (within 15 MHz), prefer lower requested clock.
+        if (real > best_real + 15u || (real + 15u >= best_real && hz < best_hz && real >= best_real)) {
+            best_real = real;
+            best_hz = hz;
+        }
+    }
+
+    cpu->top = best_hz;
+    set_rate(cpu, best_hz);
+    svcSleepThread(5000000ull);
+    const unsigned final_real = cpu_check_mhz();
+    report("Clocks (%s, battery sweep): %s\n", reason, log_buf);
+    report("Clocks (%s, battery): selected CPU %u MHz (real %u MHz), GPU %u MHz (stock)\n",
+           reason, best_hz / 1000000u, final_real, gpu ? gpu->stock / 1000000u : 0u);
+}
+
+// Every 2 s the charger is read. Plugged in or pulled out, re-tune clocks for charger vs battery.
+static void clocks_follow(int charging, int *charging_before)
+{
+    ClockWatch *cpu = watch_of(PcvModuleId_CpuBus);
+    if (!cpu) return;
+    if (*charging_before >= 0 && charging >= 0 && charging != *charging_before)
+        apply_battery_aware_clocks(charging, charging ? "charger in" : "charger out");
     if (charging >= 0) *charging_before = charging;
 }
 
@@ -928,16 +1006,12 @@ static void perf_clocks_setup(void)
                 report("Clocks: %s to %u MHz: %s (now %u MHz)\n", modules[m].name, top / 1000000,
                        R_SUCCEEDED(rc) ? "ok" : "refused", now / 1000000);
                 if (R_SUCCEEDED(rc) && clock_watch_count < 3)
-                    clock_watch[clock_watch_count++] = (ClockWatch){modules[m].id, modules[m].name, top, top, 0};
+                    clock_watch[clock_watch_count++] = (ClockWatch){modules[m].id, modules[m].name, top, top, hz, 0};
             }
             clkrstCloseSession(&session);
         }
-        // The CPU's real speed at the top setting (half of it on battery).
-        const ClockWatch *cpu = watch_of(PcvModuleId_CpuBus);
-        if (cpu) {
-            svcSleepThread(5000000ull);
-            report("Clocks: CPU check %u MHz at %u MHz\n", cpu_check_mhz(), cpu->max / 1000000u);
-        }
+        // Apply charger-aware clock tuning (avoids the Switch 2 battery /2 CPU divider).
+        apply_battery_aware_clocks(charger_state(), "boot");
         // dev/no-clock-watch turns the watchdog off.
         FILE *no_watch = fopen(BB_DIR "/dev/no-clock-watch", "rb");
         if (no_watch) fclose(no_watch);
