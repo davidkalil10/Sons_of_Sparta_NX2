@@ -6,7 +6,7 @@ Experimental homebrew port/runner for **God of War: Sons of Sparta (PS4 — `CUS
 
 ## Status
 
-**Latest Official Release (`v0.1.1`) — Playable In-Game on Switch 2!**
+**Latest Official Release (`v0.2.0`) — Up to 45–50 FPS In-Game (with AOT `game.nro`), Live LSFG 2× Frame Gen Toggle, & Memory/PM4 Stability Fixes!**
 
 <p align="center">
   <img src="docs/images/title-screen-switch2.jpg" alt="God of War: Sons of Sparta running on Nintendo Switch 2 (Title Screen at 40 fps)" width="760" />
@@ -14,11 +14,14 @@ Experimental homebrew port/runner for **God of War: Sons of Sparta (PS4 — `CUS
   <em>God of War: Sons of Sparta (<code>CUSA57767</code>) running on Nintendo Switch 2 hardware (Title Screen, 40 fps / 25.0 ms).</em>
 </p>
 
-- **Playable in-game on Nintendo Switch 2 hardware (`v0.1.1`):** *God of War: Sons of Sparta* (`CUSA57767`) boots cleanly through `eboot.bin`, Unity 2022 LTS, IL2CPP, and Vulkan 1.4 / OunceVK (NVK) past the Sony/studio intros and intro video into the **Title Screen**, **Main Menu**, **New Game**, **SaveData** (`GOWSOSSAVE0` / `GOWSOSSAVE999`), **FMOD/ATRAC9 music & voice acting**, the **opening cutscene**, **in-game map/touchpad menus (`-`)**, and **active gameplay & combat**!
+- **Playable in-game on Nintendo Switch 2 hardware (`v0.2.0`):** *God of War: Sons of Sparta* (`CUSA57767`) boots cleanly through `eboot.bin`, Unity 2022 LTS, IL2CPP, and Vulkan 1.4 / OunceVK (NVK) past the Sony/studio intros and intro video into the **Title Screen**, **Main Menu**, **New Game**, **SaveData** (`GOWSOSSAVE0` / `GOWSOSSAVE999`), **FMOD/ATRAC9 music & voice acting**, the **opening cutscene**, **in-game map/touchpad menus (`-`)**, and **active gameplay & combat**!
+- **AOT Recompilation (`game.nro` via `ldrRoLoadNro`) + JIT optimizations (`v0.2.0`):**
+  - Supports an optional standalone AOT-recompiled `sdmc:/switch/sons-of-sparta-nx2/game.nro` loaded via kaiHEN's `ldrRoLoadNro` (keeping the public `.nro` 100% free of game code), built locally on PC from your own `eboot.bin` with [recomp/build-game-nro.sh](recomp/build-game-nro.sh) + expanded `bbrecomp` vector support (`VTESTPD`, `VADDSUBPS`/`PD`, `VMAXSD`/`VMINSD`).
+  - Enabled `BB_JIT_VEC_PLAIN=1` (removes unnecessary ARM64 `dmb ish`/`ishld` barriers on SSE/float loads and stores) and keeps JIT active alongside `game.nro` for non-recompiled PRX/cold functions.
+  - **Performance:** With AOT `game.nro` plugged in / docked (1696 MHz), gameplay reaches **40–50 FPS** in exploration and **~27–31 FPS** in heavy combat (~23–26 FPS unplugged on battery at ~848 MHz).
+- **Experimental Frame Generation (`lsfg-vk` / `Lossless.dll` 2×) (`v0.2.0`):** Integrated `lsfg-vk` into `vk_swapchain.cpp` with a live **`Frame Gen (LSFG 2x)`** toggle in the launcher, `config.ini` (`frame_gen = off`), and the **`+` and `-` in-game overlay menu** (place your own `Lossless.dll` in `/switch/sons-of-sparta-nx2/Lossless.dll`).
 - **DualShock 4 Touchpad support (`v0.1.1`):** Press **`-` (Minus)** for a PS4 Touchpad click, use the **Switch 2 Touchscreen** directly for up to 2 simultaneous fingers (touches, swipes, and gestures mapped from `1280×720` to DS4 `1920×943`), or **touch the left/right side of the screen + press `-`** for directional left/right touchpad clicks.
-- **Performance note:** Gameplay currently runs around ~20–25 FPS (title screen ~40 FPS, loading ~60 FPS) under live x86-64 → ARM64 JIT (`CPU main: 98%`, mostly guest code); performance tuning & optional static AOT recompilation (`bbrecomp`) are next.
-- **All 12 PS4 modules pre-linked (`runtime_prepare.c`):** `libc.prx`, `libSceFios2.prx`, `PS4Util.prx`, `Il2cppUserAssemblies.prx`, `libSceNpToolkit2.prx`, plus all 7 Unity native plugins in `Media/Plugins/` (`libfmod.prx`, `libfmodstudio.prx`, `libresonanceaudio.prx`, `SaveData.prx`, `CommonDialog.prx`, `UnityNpToolkit2.prx`, `lib_burst_generated.prx`).
-- **Memory & GPU (`bb_switch_ps4mem.c` + OunceVK):** 4096 MiB direct memory + 384 MiB low + 384 MiB flex layout aligned to exact 2×2 GiB GPU windows (~830+ MiB free host heap), plus synthetic 1920×1080 `AvPlayer` stream handling for intro videos.
+- **Memory & GPU (`bb_switch_ps4mem.c` + OunceVK):** Expanded to **4608 MiB (4.5 GiB)** direct memory + 320 MiB low + 256 MiB flex (`v0.2.0`), plus PM4 `CB_SHADER_MASK (0x8f)` header recovery in `liverpool.cpp` to prevent trailing GPU-fence drops and ring-allocator leaks, and synthetic 1920×1080 `AvPlayer` stream handling for intro videos.
 - **CPU / JIT (`bbcpu` + kaiHEN):** x86-64 → ARM64 JIT running on Switch 2 with staging-window branch patching (`a64_w()` fix for `jp`/`jnp`), plus SSE4.1/SSE4.2/SSSE3/AVX1 vector instruction coverage (`(V)PCMP*STR*`, `VTESTPD`, `(V)PMOVSX/ZX*`, `(V)PHMINPOSUW`, etc.).
 - **OS / HLE (`runner/`):**
   - Automatic in-memory restoration of backport-patched PLT stubs (`scePthreadSem*`) in `Il2cppUserAssemblies.prx`.
@@ -35,10 +38,11 @@ Experimental homebrew port/runner for **God of War: Sons of Sparta (PS4 — `CUS
 - [x] Advance past splash screens & intro video into the **Title Screen**, **Main Menu**, **SaveData**, **Voice Acting**, and **Opening Cutscene** (`0.1.0-beta.77`–`beta.80`)
 - [x] First playable in-game milestone & combat stability (**`v0.1.0`** Official Release)
 - [x] Fix `-` (Touchpad menu) shader export crash & add Switch 2 Touchscreen → DualShock 4 Touchpad emulation (**`v0.1.1`**)
-- [ ] Performance optimization (targeting stable 60 FPS in-game), Boehm GC stop-the-world if needed, and Switch 2 launcher settings cleanup
-- [ ] Optional static AOT recompilation (`bbrecomp`) & debug log cleanup
+- [x] Dynamic standalone AOT `game.nro` loader (`ldrRoLoadNro`) + `BB_JIT_VEC_PLAIN=1` + `bbrecomp` vector ops (`VTESTPD`/`VADDSUBPS`/`VMAXSD`/`VMINSD`) reaching **45–50 FPS** docked (**`v0.2.0`**)
+- [x] Expand PS4 direct memory to **4608 MiB**, fix PM4 `CB_SHADER_MASK` fence drop leak, and add live **`Frame Gen (LSFG 2x)`** toggle in `+ / -` overlay (**`v0.2.0`**)
+- [ ] Further battery/combat performance optimization (safe leaf-only AOT for `Il2cppUserAssemblies.prx` without breaking C++ exception unwinding, CPU boost investigation, and Switch 2 launcher settings cleanup)
 
-For the complete engineering journal, technical decisions, discoveries, and bring-up history through `v0.1.1`, see [docs/PORTING_LOG.md](docs/PORTING_LOG.md).
+For the complete engineering journal, technical decisions, discoveries, and bring-up history through `v0.2.0`, see [docs/PORTING_LOG.md](docs/PORTING_LOG.md).
 
 ## Architecture
 

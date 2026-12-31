@@ -277,7 +277,24 @@ No Run 12, **todos os 4 módulos linkados (`libc.prx`, `libSceFios2.prx`, `PS4Ut
   - Testado e confirmado no Switch 2 (`0.1.0-beta.83`) — bug do `-` resolvido! Publicada a release oficial **`v0.1.1`**.
 
 ### Próximos Passos
-1. Otimização de desempenho para elevar o FPS in-game (~20–25 FPS → 60 FPS): no log da `v0.1.0`, o gargalo confirmado foi `CPU main: 98%` com apenas `3%` em chamadas de host (95% código x86-64 → ARM64 via JIT puro).
-2. Avaliar recompilação estática AOT (`bbrecomp`) para eliminar o overhead do JIT em gameplay, e limpar opções herdadas do Bloodborne no launcher/`config.ini`.
-3. Monitorar `GC_EXC:` em sessões longas e implementar suspensão cooperativa para `sceKernelRaiseException` (`GC_stop_world`) caso surja instabilidade após muitas transições de cena.
-4. Limpar logs temporários remanescentes (`MEMORY: blk/reg`, `SAVEDATA`, `GC_EXC`).
+1. Otimização de desempenho na bateria e em combate pesado: investigar AOT seletivo de funções *leaf/noexcept* do `Il2cppUserAssemblies.prx` (como `0x2abfcb0` e `0x2abea60`, sem interferir no `libunwind` de `Il2CppExceptionWrapper`) e avaliar `appletSetCpuBoostMode` / perfis de clock no Switch 2.
+2. Ajustar `lsfg-vk` (pacing/Mailbox vs FIFO e `flow_scale`) para melhorar a percepção de fluidez no modo 2×.
+3. Limpar opções herdadas do Bloodborne no launcher/`config.ini` e logs temporários remanescentes.
+
+---
+
+## 2026-12-30 / 2026-12-31 — **`v0.2.0`**: Recompilação Estática AOT (`game.nro`), 45–50 FPS Docked, Fix de PM4/OOM e `lsfg-vk` com Toggle ao Vivo
+
+### 1. Recompilação Estática AOT em 2 Arquivos (`game.nro` via `ldrRoLoadNro`) + `BB_JIT_VEC_PLAIN=1` (`99b6183`, `c24e564`, `4f5c80a`, `9dc4d85`, `a805298`)
+- Inspirado na arquitetura de 2 arquivos do `GowIIINx2`, criado o carregador dinâmico [bb_switch_recomp_nro.c](runner/bootrun/source/bb_switch_recomp_nro.c) (`ldrRoLoadNro`) integrado ao `recomp.c`, permitindo carregar um `sdmc:/switch/sons-of-sparta-nx2/game.nro` gerado localmente no PC via [recomp/build-game-nro.sh](recomp/build-game-nro.sh) mantendo o `.nro` público 100% limpo.
+- Mantido `BB_JIT=1` ativo em paralelo com o `game.nro` + ativado `BB_JIT_VEC_PLAIN=1` (remove barreiras `dmb ish`/`ishld` em acessos vetoriais/float do JIT).
+- Adicionadas instruções `VTESTPD`, `VADDSUBPS`/`VADDSUBPD` e `VMAXSD`/`VMINSD` ao `bbrecomp.c`, zerando ~337.000 fallbacks/seg para o interpretador em combate.
+- **Descoberta importante sobre `Il2cppUserAssemblies.prx`:** recompilar funções do `Il2cppUserAssemblies.prx` indiscriminadamente quebrou o unwinding C++ (`Il2CppExceptionWrapper` / `Fatal error during phase 1 unwinding`), enquanto o `eboot.bin` (Unity C++ com `-fno-exceptions`, 8.000 funções quentes em `game.nro`) rodou 100% estável elevando o FPS de ~20–25 para **45–50 FPS** no carregador/dock (`~27–31 FPS` em combate; `~23–26 FPS` na bateria em 848 MHz).
+
+### 2. Correção de Memória Direta (4608 MiB) e do Leak Pós-Cutscene em `liverpool.cpp` (`b73df61`, `3f14aa5`, `98d4590`)
+- Expandida a memória direta PS4 de `4096 MiB` → **`4608 MiB` (4,5 GiB)** em `guest_memory.h` e `bb_switch_ps4mem.h` (`low=320 MiB`, `flex=256 MiB`).
+- Identificada a causa exata do vazamento de `16 MiB` a cada ~53 frames pós-cutscene: `sceGnmSetPsShader` chegava com header `0x00000001` antes de `CB_SHADER_MASK (0x8f)`, fazendo `liverpool.cpp` descartar o restante do command buffer e perder o fence de conclusão da GPU. Adicionada recuperação dos 3 dwords de `CB_SHADER_MASK` com `pipe_dirty.Mark(0xA08Fu, 1)`.
+
+### 3. Frame Generation Experimental `lsfg-vk` (`Lossless.dll` 2×) com Toggle ao Vivo + Fix do Cache CI (`a805298`, `3bc5926`, `6e22fae`, `98d4590`)
+- Portado `lsfg-vk` (`third_party/lsfg-vk`) do `Vita3K-nx2` e integrado ao `vk_swapchain.cpp`, com toggle **`Frame Gen (LSFG 2x)`** em tempo real no menu overlay **`+` e `-`**, no launcher e no `config.ini` (`frame_gen = off` por padrão).
+- Corrigido bug no cache do GitHub Actions (`.github/workflows/build.yml`) onde `restore-keys` restaurava `libbbgpu-switch.a` antigo mesmo após alterações em `renderer/`. Publicada a release oficial **`v0.2.0`**.
