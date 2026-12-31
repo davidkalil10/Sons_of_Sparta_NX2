@@ -9,7 +9,6 @@
 #include <cstring>
 #include <limits>
 #include <string>
-#include "lsfg_bridge.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
@@ -18,6 +17,7 @@
 #include "video_core/renderer_vulkan/vk_format.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
+#include "lsfg_bridge.h"
 
 namespace {
 std::atomic<bool> g_lsfg_enabled{false};

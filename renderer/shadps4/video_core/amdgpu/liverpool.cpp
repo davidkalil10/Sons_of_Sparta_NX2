@@ -1586,7 +1586,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
             // Recover the 3-dword SetContextReg(0x8f, mask) packet and continue executing the buffer.
             if (!cp_cursor && dcb.size() >= 3 && header->raw == 0x00000001u && dcb[1] == 0x8fu) {
                 regs.color_shader_mask.raw = dcb[2];
-                pipe_dirty = true;
+                pipe_dirty.Mark(0xA08Fu, 1);
                 static std::atomic<u32> recovered{0};
                 if (recovered.fetch_add(1, std::memory_order_relaxed) < 8) {
                     LOG_WARNING(Render,
