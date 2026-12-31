@@ -80,10 +80,12 @@ srcs = [s for s in sources() if not only or only in str(s)]
 with ThreadPoolExecutor(max_workers=int(os.environ.get('JOBS', '9'))) as ex:
     results = list(ex.map(build, srcs))
 bad = sorted(r for r in results if r[1] != 0)
-(out/'summary.txt').write_text(f'{len(results) - len(bad)} compiled, {len(bad)} failed of {len(results)}\n' +
+summary_text = (f'{len(results) - len(bad)} compiled, {len(bad)} failed of {len(results)}\n' +
     ''.join(f'\n== {rel}\n' + '\n'.join(errs) + '\n' for rel, _, errs in bad))
+(out/'summary.txt').write_text(summary_text)
 print(f'renderer: {len(results) - len(bad)} compiled, {len(bad)} failed of {len(results)}')
 if bad:
+    print(summary_text, flush=True)
     sys.exit(f'see {out}/summary.txt')
 if not only:
     lib = out/'libbbgpu-switch.a'
