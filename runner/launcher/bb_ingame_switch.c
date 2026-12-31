@@ -44,7 +44,8 @@ void bb_launcher_extend(BbLauncher *menu, int offline) __attribute__((weak)); //
 // What changes at once (weak: a build without one changes it at the next start only).
 void bb_switch_perf_overlay_set_items(const char *items) __attribute__((weak));
 void bb_switch_perf_overlay_set_shaders(int on) __attribute__((weak)); // the renderer
-void bb_ingame_set_trophy_popups(int on) __attribute__((weak));               // main.c
+void bb_switch_lsfg_set_enabled(int on) __attribute__((weak));         // vk_swapchain.cpp
+void bb_ingame_set_trophy_popups(int on) __attribute__((weak));        // main.c
 int bb_frame_rate_unlocked(void);                                              // boot/bb_frame_rate.c
 int bb_frame_rate_set_live(const char *fps);
 void bb_frame_rate_set_cutscene_hold(int on);
@@ -228,6 +229,13 @@ static void apply_live(void)
         strcpy(value, "on"); // on unless off or 0
         bb_config_get(settings_path, "shader_overlay", value, sizeof(value));
         bb_switch_perf_overlay_set_shaders(strcasecmp(value, "off") != 0 && strcmp(value, "0") != 0);
+    }
+    if (bb_switch_lsfg_set_enabled) {
+        strcpy(value, "off");
+        bb_config_get(settings_path, "frame_gen", value, sizeof(value));
+        const int on = strcasecmp(value, "on") == 0 || strcmp(value, "1") == 0;
+        bb_switch_lsfg_set_enabled(on);
+        report("In-game menu: Frame Gen (LSFG 2x) now %s\n", on ? "on" : "off");
     }
     if (bb_ingame_set_trophy_popups) {
         strcpy(value, "on");

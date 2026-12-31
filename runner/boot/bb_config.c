@@ -225,6 +225,13 @@ static int mentions(const char *path, const char *key) {
     "#   off  at the frame rate above.\n" \
     "cutscene_30fps = on\n"
 
+#define FRAME_GEN_SETTING \
+    "\n" \
+    "# LSFG-VK 2x frame generation (requires your own Lossless.dll on the SD card).\n" \
+    "#   off  (default)\n" \
+    "#   on   2x frame generation (can also be toggled live in the + / - in-game menu).\n" \
+    "frame_gen = off\n"
+
 #define ONLINE_SETTINGS \
     "\n" \
     "# Online play: co-op, chalice dungeons included, through The Hunter's Dream\n" \
@@ -366,6 +373,11 @@ int bb_config_ensure(const char *path, void (*report)(const char *format, ...)) 
             fwrite(TROPHY_SETTINGS, 1, sizeof(TROPHY_SETTINGS) - 1, f);
             fclose(f);
             report("Settings: added the trophy settings (popups on, no key) to %s\n", path);
+        }
+        if (!mentions(path, "frame_gen") && (f = fopen(path, "ab"))) {
+            fwrite(FRAME_GEN_SETTING, 1, sizeof(FRAME_GEN_SETTING) - 1, f);
+            fclose(f);
+            report("Settings: added the frame_gen setting (off) to %s\n", path);
         }
         if (!mentions(path, "launcher") && (f = fopen(path, "ab"))) {
             fwrite(LAUNCHER_SETTING, 1, sizeof(LAUNCHER_SETTING) - 1, f);

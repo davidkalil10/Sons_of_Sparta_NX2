@@ -3,8 +3,10 @@
 
 #include "bbport_switch_step.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <string>
 #include "lsfg_bridge.h"
@@ -16,6 +18,18 @@
 #include "video_core/renderer_vulkan/vk_format.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
+
+namespace {
+std::atomic<bool> g_lsfg_enabled{false};
+} // namespace
+
+extern "C" void bb_switch_lsfg_set_enabled(int on) {
+    g_lsfg_enabled.store(on != 0, std::memory_order_release);
+}
+
+extern "C" int bb_switch_lsfg_get_enabled(void) {
+    return g_lsfg_enabled.load(std::memory_order_acquire) ? 1 : 0;
+}
 
 namespace Vulkan {
 
@@ -101,9 +115,13 @@ void Swapchain::Create(u32 width_, u32 height_) {
     RefreshSemaphores();
 
     // Optional LSFG-VK 2x frame generation using user-supplied Lossless.dll.
-    const char* lsfg_env = std::getenv("BB_LSFG");
-    const bool lsfg_enabled = !(lsfg_env && lsfg_env[0] == '0');
-    if (lsfg_enabled && !lsfg_failed && !images.empty()) {
+    // Always initialize when Lossless.dll is present so the + / - in-game menu can toggle it live.
+    if (const char* lsfg_env = std::getenv("BB_LSFG")) {
+        const bool want = (lsfg_env[0] == '1') || (lsfg_env[0] == 'o' && lsfg_env[1] == 'n') ||
+                          (lsfg_env[0] == 'O' && (lsfg_env[1] == 'N' || lsfg_env[1] == 'n'));
+        g_lsfg_enabled.store(want, std::memory_order_release);
+    }
+    if (!lsfg_failed && !images.empty()) {
         const char* candidates[] = {
             std::getenv("BB_LSFG_DLL"),
             "sdmc:/switch/sons-of-sparta-nx2/Lossless.dll",
@@ -150,8 +168,9 @@ void Swapchain::Create(u32 width_, u32 height_) {
             };
             lsfg_runtime = lsfg_nx_create(&ci);
             if (lsfg_runtime) {
-                std::printf("Swapchain: LSFG-VK 2x frame generation ACTIVE (%s, flow=%.2f, %ux%u)\n",
-                            dll_path, flow_scale, extent.width, extent.height);
+                std::printf("Swapchain: LSFG-VK 2x frame generation READY (%s, flow=%.2f, %ux%u, enabled=%s)\n",
+                            dll_path, flow_scale, extent.width, extent.height,
+                            g_lsfg_enabled.load(std::memory_order_acquire) ? "on" : "off");
             } else {
                 lsfg_failed = true;
                 std::printf("Swapchain: LSFG-VK init failed for %s (continuing without frame gen)\n",
@@ -228,7 +247,7 @@ bool Swapchain::Present() {
     BB_SWITCH_STEP_FIRST(3, "swapchain: vkQueuePresentKHR");
     vk::Result result = vk::Result::eSuccess;
     bool presented_by_lsfg = false;
-    if (lsfg_runtime) {
+    if (lsfg_runtime && g_lsfg_enabled.load(std::memory_order_acquire)) {
         const VkSemaphore wait_sem = static_cast<VkSemaphore>(present_ready[image_index]);
         const VkSwapchainKHR raw_sc = static_cast<VkSwapchainKHR>(swapchain);
         const VkPresentInfoKHR raw_info = {

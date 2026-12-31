@@ -1865,6 +1865,15 @@ int main(int argc, char **argv)
         // shipped in the RomFS (bootrun/CMakeLists.txt).
         setenv("BB_TROPHY_ICON_DIR", "romfs:/trophy-icons", 1);
     }
+    {
+        extern void bb_switch_lsfg_set_enabled(int on) __attribute__((weak));
+        char fg[16] = "off";
+        bb_config_get(SETTINGS_PATH, "frame_gen", fg, sizeof(fg));
+        const int fg_on = !strcasecmp(fg, "on") || !strcmp(fg, "1");
+        setenv("BB_LSFG", fg_on ? "1" : "0", 1);
+        if (bb_switch_lsfg_set_enabled) bb_switch_lsfg_set_enabled(fg_on);
+        report("Frame Gen (LSFG 2x): %s (config.ini frame_gen = %s)\n", fg_on ? "on" : "off", fg);
+    }
     hle.guest_base = space.base;
     hle.guest_size = space.size;
     if (bb_switch_file_init(&file, GAME_DIR,

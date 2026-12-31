@@ -110,6 +110,9 @@ static const Setting SETTINGS[] = {
     {"shader_wait", "Wait for shaders", NULL,
      "Waits for a shader still being built, instead of skipping that draw for a moment.", 1,
      ORDER_END, 0, OFF_ON, {NULL}, {"0", "1"}, NOT_ON_OFF},
+    {"frame_gen", "Frame Gen (LSFG 2x)", NULL,
+     "2x frame generation using Lossless.dll on SD. Toggles live in-game.", 0,
+     ORDER_END, 0, OFF_ON, {NULL}, {"0", "1"}, NOT_ON_OFF},
     // One Overlay category: the shader overlay first (it works with the performance overlay off, so it comes before the row that dims
     // the rest), then the performance overlay and what it shows.
     {"shader_overlay", "Shader overlay", "Overlay",
@@ -607,7 +610,7 @@ static int row_live(const BbLauncher *m, const Row *row)
     if (row->r.live) return 1;
     // perf_overlay and its items (perf_overlay_*).
     if (!strncmp(key, "perf_overlay", 12) || !strcmp(key, "shader_overlay") || !strcmp(key, "trophy_popups") ||
-        !strcmp(key, "cutscene_30fps"))
+        !strcmp(key, "cutscene_30fps") || !strcmp(key, "frame_gen"))
         return 1;
     if (!strcmp(key, "fps")) return m->fps_live && strcmp(row->r.values[row->r.index], "30") != 0;
     return 0;
