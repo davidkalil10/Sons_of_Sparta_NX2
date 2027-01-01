@@ -823,31 +823,57 @@ static void set_rate(const ClockWatch *w, u32 hz)
     clkrstCloseSession(&session);
 }
 
+// On Switch 2 battery power (discovered via NaGaa95/Ounce-clk):
+// The hardware halves CPU and GPU speed whenever GPU > 561 MHz OR Memory (EMC) > 2133 MHz.
+// By capping GPU to 561 MHz and EMC to 2133 MHz on battery, the /2 divider turns OFF and
+// CPU runs at full 1702 MHz real (2x faster than the 850 MHz halved clock!).
+#define SWITCH2_BATTERY_GPU_MAX_HZ 561000000u
+#define SWITCH2_BATTERY_EMC_MAX_HZ 2133000000u
+
 static void apply_battery_aware_clocks(int charging, const char *reason)
 {
     ClockWatch *cpu = watch_of(PcvModuleId_CpuBus);
     ClockWatch *gpu = watch_of(PcvModuleId_GPU);
     ClockWatch *emc = watch_of(PcvModuleId_EMC);
+    if (!cpu) return;
+
+    if (charging == 0) {
+        // Battery mode: cap GPU <= 561 MHz and EMC <= 2133 MHz so CPU runs at full 1702 MHz!
+        if (gpu) {
+            const u32 target = gpu->max > SWITCH2_BATTERY_GPU_MAX_HZ ? SWITCH2_BATTERY_GPU_MAX_HZ : gpu->max;
+            gpu->top = target;
+            set_rate(gpu, target);
+        }
+        if (emc) {
+            const u32 target = emc->max > SWITCH2_BATTERY_EMC_MAX_HZ ? SWITCH2_BATTERY_EMC_MAX_HZ : emc->max;
+            emc->top = target;
+            set_rate(emc, target);
+        }
+        cpu->top = cpu->max;
+        set_rate(cpu, cpu->max);
+        svcSleepThread(10000000ull);
+        report("Clocks (%s, battery UNTHROTTLED): CPU %u MHz (real %u MHz), GPU %u MHz, EMC %u MHz\n",
+               reason, cpu->top / 1000000u, cpu_check_mhz(),
+               gpu ? gpu->top / 1000000u : 0u, emc ? emc->top / 1000000u : 0u);
+        return;
+    }
+
+    // Charger / docked / unknown: full max on CPU, GPU, and EMC.
     if (emc) {
         emc->top = emc->max;
         set_rate(emc, emc->max);
     }
-    if (!cpu) return;
-
-    // Hardware sweep on Switch 2 battery proved every clkrst CPU rate is halved by the
-    // hardware battery divider (1702->850, 1088->543 MHz) regardless of GPU clock.
-    // Keep both CPU and GPU at max offered rates so battery still gets 850 MHz (+55% over
-    // stock 550 MHz) and GPU stays at 1389 MHz for LSFG/Vulkan shaders.
-    cpu->top = cpu->max;
-    set_rate(cpu, cpu->max);
     if (gpu) {
         gpu->top = gpu->max;
         set_rate(gpu, gpu->max);
     }
+    cpu->top = cpu->max;
+    set_rate(cpu, cpu->max);
     svcSleepThread(5000000ull);
-    report("Clocks (%s, %s): CPU %u MHz (real %u MHz), GPU %u MHz\n", reason,
-           charging == 0 ? "battery" : charging > 0 ? "charger" : "unknown",
-           cpu->max / 1000000u, cpu_check_mhz(), gpu ? gpu->max / 1000000u : 0u);
+    report("Clocks (%s, %s): CPU %u MHz (real %u MHz), GPU %u MHz, EMC %u MHz\n", reason,
+           charging > 0 ? "charger" : "unknown",
+           cpu->top / 1000000u, cpu_check_mhz(),
+           gpu ? gpu->top / 1000000u : 0u, emc ? emc->top / 1000000u : 0u);
 }
 
 // Every 2 s the charger is read. Plugged in or pulled out, re-tune clocks for charger vs battery.
@@ -875,7 +901,8 @@ static void *clock_watchdog(void *arg)
             if (R_FAILED(clkrstOpenSession(&session, w->id, 3))) continue;
             u32 hz = 0;
             clkrstGetClockRate(&session, &hz);
-            if (hz && hz < w->top) {
+            if (hz && ((w->id == PcvModuleId_CpuBus && hz < w->top) ||
+                       (w->id != PcvModuleId_CpuBus && (hz + 10000000u < w->top || hz > w->top + 10000000u)))) {
                 const Result rc = clkrstSetClockRate(&session, w->top);
                 u32 now = 0;
                 clkrstGetClockRate(&session, &now);
@@ -941,14 +968,16 @@ static void perf_clocks_setup(void)
                    type == PcvClockRatesListType_Range ? "range" : "list", list[0] ? list : " none");
             FILE *off = fopen(modules[m].skip, "rb");
             if (off) fclose(off);
-            if (!off && top > hz) {
-                rc = clkrstSetClockRate(&session, top);
-                u32 now = 0;
-                clkrstGetClockRate(&session, &now);
-                if (modules[m].id == PcvModuleId_CpuBus) raised = R_SUCCEEDED(rc) && now > hz;
-                report("Clocks: %s to %u MHz: %s (now %u MHz)\n", modules[m].name, top / 1000000,
-                       R_SUCCEEDED(rc) ? "ok" : "refused", now / 1000000);
-                if (R_SUCCEEDED(rc) && clock_watch_count < 3)
+            if (!off && top > 0) {
+                if (modules[m].id == PcvModuleId_CpuBus && top > hz) {
+                    rc = clkrstSetClockRate(&session, top);
+                    u32 now = 0;
+                    clkrstGetClockRate(&session, &now);
+                    raised = R_SUCCEEDED(rc) && now > hz;
+                    report("Clocks: %s to %u MHz: %s (now %u MHz)\n", modules[m].name, top / 1000000,
+                           R_SUCCEEDED(rc) ? "ok" : "refused", now / 1000000);
+                }
+                if (clock_watch_count < 3)
                     clock_watch[clock_watch_count++] = (ClockWatch){modules[m].id, modules[m].name, top, top, hz, 0};
             }
             clkrstCloseSession(&session);
