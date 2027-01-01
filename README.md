@@ -6,7 +6,7 @@ Experimental homebrew port/runner for **God of War: Sons of Sparta (PS4 — `CUS
 
 ## Status
 
-**Latest Official Release (`v0.2.0`) — Up to 45–50 FPS In-Game (with AOT `game.nro`), Live LSFG 2× Frame Gen Toggle, & Memory/PM4 Stability Fixes!**
+**Latest Official Release (`v0.2.1`) — Full 1700 MHz Real CPU on Battery (~27–40 FPS Unplugged!), Up to 45–50 FPS Plugged In (AOT `game.nro`), & Memory/PM4 Stability Fixes!**
 
 <p align="center">
   <img src="docs/images/title-screen-switch2.jpg" alt="God of War: Sons of Sparta running on Nintendo Switch 2 (Title Screen at 40 fps)" width="760" />
@@ -14,12 +14,15 @@ Experimental homebrew port/runner for **God of War: Sons of Sparta (PS4 — `CUS
   <em>God of War: Sons of Sparta (<code>CUSA57767</code>) running on Nintendo Switch 2 hardware (Title Screen, 40 fps / 25.0 ms).</em>
 </p>
 
-- **Playable in-game on Nintendo Switch 2 hardware (`v0.2.0`):** *God of War: Sons of Sparta* (`CUSA57767`) boots cleanly through `eboot.bin`, Unity 2022 LTS, IL2CPP, and Vulkan 1.4 / OunceVK (NVK) past the Sony/studio intros and intro video into the **Title Screen**, **Main Menu**, **New Game**, **SaveData** (`GOWSOSSAVE0` / `GOWSOSSAVE999`), **FMOD/ATRAC9 music & voice acting**, the **opening cutscene**, **in-game map/touchpad menus (`-`)**, and **active gameplay & combat**!
-- **AOT Recompilation (`game.nro` via `ldrRoLoadNro`) + JIT optimizations (`v0.2.0`):**
-  - Supports an optional standalone AOT-recompiled `sdmc:/switch/sons-of-sparta-nx2/game.nro` loaded via kaiHEN's `ldrRoLoadNro` (keeping the public `.nro` 100% free of game code), built locally on PC from your own `eboot.bin` with [recomp/build-game-nro.sh](recomp/build-game-nro.sh) + expanded `bbrecomp` vector support (`VTESTPD`, `VADDSUBPS`/`PD`, `VMAXSD`/`VMINSD`).
+- **Playable in-game on Nintendo Switch 2 hardware (`v0.2.1`):** *God of War: Sons of Sparta* (`CUSA57767`) boots cleanly through `eboot.bin`, Unity 2022 LTS, IL2CPP, and Vulkan 1.4 / OunceVK (NVK) past the Sony/studio intros and intro video into the **Title Screen**, **Main Menu**, **New Game**, **SaveData** (`GOWSOSSAVE0` / `GOWSOSSAVE999`), **FMOD/ATRAC9 music & voice acting**, the **opening cutscene**, **in-game map/touchpad menus (`-`)**, and **active gameplay & combat**!
+- **Full `1700 MHz` Real CPU Speed on Battery (`v0.2.1`):**
+  - On Nintendo Switch 2 battery power, the hardware halves CPU/GPU clocks whenever **GPU > `561 MHz`** or **Memory (EMC) > `2133 MHz`** (credit: `NaGaa95/Ounce-clk` documentation). Previously, raising GPU to `1389 MHz` and leaving EMC at `3750 MHz` on battery dropped real CPU speed to `850 MHz`.
+  - `v0.2.1` automatically caps **GPU ≤ `561 MHz`** and **EMC ≤ `2133 MHz`** when unplugged so the hardware `/2` divider stays OFF and the CPU runs at a **full `1700 MHz` real on battery** (doubling handheld CPU speed, reaching **27–40 FPS** unplugged!) while automatically unlocking full **CPU `1702` / GPU `1389` / EMC `3750` MHz** when plugged in / docked (**37–50 FPS**).
+- **AOT Recompilation (`game.nro` via `ldrRoLoadNro`) + JIT optimizations (`v0.2.0`–`v0.2.1`):**
+  - Supports an optional standalone AOT-recompiled `sdmc:/switch/sons-of-sparta-nx2/game.nro` loaded via kaiHEN's `ldrRoLoadNro` (and cleanly unloaded via `ldrRoUnloadNro` on exit), keeping the public `.nro` 100% free of game code, built locally on PC from your own `eboot.bin` with [recomp/build-game-nro.sh](recomp/build-game-nro.sh) + expanded `bbrecomp` vector support (`VTESTPD`, `VADDSUBPS`/`PD`, `VMAXSD`/`VMINSD`).
   - Enabled `BB_JIT_VEC_PLAIN=1` (removes unnecessary ARM64 `dmb ish`/`ishld` barriers on SSE/float loads and stores) and keeps JIT active alongside `game.nro` for non-recompiled PRX/cold functions.
-  - **Performance:** With AOT `game.nro` plugged in / docked (1696 MHz), gameplay reaches **40–50 FPS** in exploration and **~27–31 FPS** in heavy combat (~23–26 FPS unplugged on battery at ~848 MHz).
-- **Experimental Frame Generation (`lsfg-vk` / `Lossless.dll` 2×) (`v0.2.0`):** Integrated `lsfg-vk` into `vk_swapchain.cpp` with a live **`Frame Gen (LSFG 2x)`** toggle in the launcher, `config.ini` (`frame_gen = off`), and the **`+` and `-` in-game overlay menu** (place your own `Lossless.dll` in `/switch/sons-of-sparta-nx2/Lossless.dll`).
+  - **Performance (with AOT `game.nro`, `frame_gen = off`):** **27–40 FPS** unplugged on battery (`1700 MHz` real) and **37–50 FPS** plugged in / docked (`1700 MHz` CPU + `1389 MHz` GPU + `3750 MHz` EMC).
+- **Experimental Frame Generation (`lsfg-vk` / `Lossless.dll` 2×) (`v0.2.0`, off by default):** Integrated `lsfg-vk` into `vk_swapchain.cpp` with a live **`Frame Gen (LSFG 2x)`** toggle in the launcher, `config.ini` (`frame_gen = off` recommended), and the **`+` and `-` in-game overlay menu** (optional; requires your own `Lossless.dll` in `/switch/sons-of-sparta-nx2/Lossless.dll`).
 - **DualShock 4 Touchpad support (`v0.1.1`):** Press **`-` (Minus)** for a PS4 Touchpad click, use the **Switch 2 Touchscreen** directly for up to 2 simultaneous fingers (touches, swipes, and gestures mapped from `1280×720` to DS4 `1920×943`), or **touch the left/right side of the screen + press `-`** for directional left/right touchpad clicks.
 - **Memory & GPU (`bb_switch_ps4mem.c` + OunceVK):** Expanded to **4608 MiB (4.5 GiB)** direct memory + 320 MiB low + 256 MiB flex (`v0.2.0`), plus PM4 `CB_SHADER_MASK (0x8f)` header recovery in `liverpool.cpp` to prevent trailing GPU-fence drops and ring-allocator leaks, and synthetic 1920×1080 `AvPlayer` stream handling for intro videos.
 - **CPU / JIT (`bbcpu` + kaiHEN):** x86-64 → ARM64 JIT running on Switch 2 with staging-window branch patching (`a64_w()` fix for `jp`/`jnp`), plus SSE4.1/SSE4.2/SSSE3/AVX1 vector instruction coverage (`(V)PCMP*STR*`, `VTESTPD`, `(V)PMOVSX/ZX*`, `(V)PHMINPOSUW`, etc.).
@@ -40,9 +43,10 @@ Experimental homebrew port/runner for **God of War: Sons of Sparta (PS4 — `CUS
 - [x] Fix `-` (Touchpad menu) shader export crash & add Switch 2 Touchscreen → DualShock 4 Touchpad emulation (**`v0.1.1`**)
 - [x] Dynamic standalone AOT `game.nro` loader (`ldrRoLoadNro`) + `BB_JIT_VEC_PLAIN=1` + `bbrecomp` vector ops (`VTESTPD`/`VADDSUBPS`/`VMAXSD`/`VMINSD`) reaching **45–50 FPS** docked (**`v0.2.0`**)
 - [x] Expand PS4 direct memory to **4608 MiB**, fix PM4 `CB_SHADER_MASK` fence drop leak, and add live **`Frame Gen (LSFG 2x)`** toggle in `+ / -` overlay (**`v0.2.0`**)
-- [ ] Further battery/combat performance optimization (safe leaf-only AOT for `Il2cppUserAssemblies.prx` without breaking C++ exception unwinding, CPU boost investigation, and Switch 2 launcher settings cleanup)
+- [x] Unlock **full `1700 MHz` real CPU speed on battery** by capping GPU ≤ `561 MHz` & EMC ≤ `2133 MHz` when unplugged (disabling the Switch 2 hardware `/2` divider, jumping to **27–40 FPS on battery**!) + `ldrRoUnloadNro` cleanup (**`v0.2.1`**)
+- [ ] Profile-guided `eboot.bin` AOT expansion (`game_v5.nro`), clean exit-to-launcher with Unity worker threads, and Switch 2 launcher settings cleanup
 
-For the complete engineering journal, technical decisions, discoveries, and bring-up history through `v0.2.0`, see [docs/PORTING_LOG.md](docs/PORTING_LOG.md).
+For the complete engineering journal, technical decisions, discoveries, and bring-up history through `v0.2.1`, see [docs/PORTING_LOG.md](docs/PORTING_LOG.md).
 
 ## Architecture
 

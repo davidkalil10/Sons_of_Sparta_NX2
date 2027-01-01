@@ -298,3 +298,23 @@ No Run 12, **todos os 4 módulos linkados (`libc.prx`, `libSceFios2.prx`, `PS4Ut
 ### 3. Frame Generation Experimental `lsfg-vk` (`Lossless.dll` 2×) com Toggle ao Vivo + Fix do Cache CI (`a805298`, `3bc5926`, `6e22fae`, `98d4590`)
 - Portado `lsfg-vk` (`third_party/lsfg-vk`) do `Vita3K-nx2` e integrado ao `vk_swapchain.cpp`, com toggle **`Frame Gen (LSFG 2x)`** em tempo real no menu overlay **`+` e `-`**, no launcher e no `config.ini` (`frame_gen = off` por padrão).
 - Corrigido bug no cache do GitHub Actions (`.github/workflows/build.yml`) onde `restore-keys` restaurava `libbbgpu-switch.a` antigo mesmo após alterações em `renderer/`. Publicada a release oficial **`v0.2.0`**.
+
+---
+
+## 2027-01-01 — **`v0.2.1`**: `1700 MHz` Reais na Bateria (2× Mais Rápido Fora do Carregador!) & `ldrRoUnloadNro`
+
+### 1. Descoberta do Divisor `/2` de Hardware na Bateria do Switch 2 (`26af887`, `7f254cf`, `8fdbfe2`)
+- Com um sweep de clocks no boot (`1702→849, 1600→799, ..., 1088→543 MHz`) e checagem da documentação do `NaGaa95/Ounce-clk`, confirmamos a regra exata do hardware do Nintendo Switch 2 fora do carregador:
+  - **Na bateria, o Switch 2 divide o clock real de CPU e GPU por `/2` sempre que GPU > `561 MHz` OU Memória (EMC) > `2133 MHz`.**
+  - Anteriormente, elevar a GPU para `1389 MHz` (ou manter EMC em `3750 MHz`) derrubava a CPU real de `1702 MHz` para **`850 MHz`**.
+- **Solução em [main.c](runner/bootrun/source/main.c) (`apply_battery_aware_clocks` + `clocks_follow` + `clock_watchdog`):**
+  - **Fora do carregador (`charging == 0`):** limita **GPU ≤ `561 MHz`** e **EMC ≤ `2133 MHz`**, mantendo **CPU = `1702 MHz`**. Confirmado no log real do console: **`CPU check 1696–1700 MHz` a apenas `43 °C`** na bateria — literalmente o **dobro** de velocidade!
+  - **No carregador / dock (`charging == 1`):** libera automaticamente **CPU `1702` / GPU `1389` / EMC `3750` MHz** ao vivo.
+- **Resultado medido no Switch 2 (com AOT `game.nro`, `frame_gen = off`):**
+  - **Na bateria:** subiu de `~15–25 FPS` para **`27 / 37 / 40 FPS`**!
+  - **No carregador:** **`37 / 47 / 45 FPS`** (até ~50 FPS em exploração).
+
+### 2. Limpeza de `game.nro` no Saída + Avaliação de `frame_gen`
+- Adicionado `bb_switch_recomp_nro_unload()` (`ldrRoUnloadNro` + `ldrRoExit`) em [bb_switch_recomp_nro.c](runner/bootrun/source/bb_switch_recomp_nro.c) chamado no `return_to_launcher()` em `main.c`.
+- Mantido **`frame_gen = off`** como padrão recomendado (testes na bateria mostraram que o LSFG 2× adiciona overhead perceptível sem ganho real de fluidez no estado atual).
+- Publicada a release oficial **`v0.2.1`**.
