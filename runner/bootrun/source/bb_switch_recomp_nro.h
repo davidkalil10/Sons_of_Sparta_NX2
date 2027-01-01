@@ -15,3 +15,5 @@ typedef struct {
     uint32_t abi;
     uint32_t api_version; /* must match BB_RECOMP_API_VERSION */
 } SosGameStart;
+
+void bb_switch_recomp_nro_unload(void);

@@ -823,21 +823,6 @@ static void set_rate(const ClockWatch *w, u32 hz)
     clkrstCloseSession(&session);
 }
 
-static u32 set_and_read_rate(const ClockWatch *w, u32 hz)
-{
-    ClkrstSession session;
-    if (R_FAILED(clkrstOpenSession(&session, w->id, 3))) return 0;
-    clkrstSetClockRate(&session, hz);
-    u32 now = 0;
-    clkrstGetClockRate(&session, &now);
-    clkrstCloseSession(&session);
-    return now;
-}
-
-// On Switch 2 battery power, requesting CPU 1702 MHz + GPU 1389 MHz trips the hardware
-// power-limit /2 CPU divider, dropping real CPU speed from 1100 MHz stock down to ~850 MHz.
-// On battery, keep GPU at stock and sweep candidate CPU clocks using cpu_check_mhz() to lock
-// onto the highest REAL measured CPU frequency without triggering the /2 divider.
 static void apply_battery_aware_clocks(int charging, const char *reason)
 {
     ClockWatch *cpu = watch_of(PcvModuleId_CpuBus);
@@ -849,64 +834,20 @@ static void apply_battery_aware_clocks(int charging, const char *reason)
     }
     if (!cpu) return;
 
-    if (charging != 0) {
-        // Charging or unknown: run CPU & GPU at full offered max.
-        cpu->top = cpu->max;
-        set_rate(cpu, cpu->max);
-        if (gpu) {
-            gpu->top = gpu->max;
-            set_rate(gpu, gpu->max);
-        }
-        svcSleepThread(5000000ull);
-        report("Clocks (%s, charger): CPU %u MHz (real %u MHz), GPU %u MHz\n", reason,
-               cpu->max / 1000000u, cpu_check_mhz(), gpu ? gpu->max / 1000000u : 0u);
-        return;
-    }
-
-    // Battery mode: keep GPU at stock (Sons of Sparta is CPU-bound) so power budget stays on CPU.
+    // Hardware sweep on Switch 2 battery proved every clkrst CPU rate is halved by the
+    // hardware battery divider (1702->850, 1088->543 MHz) regardless of GPU clock.
+    // Keep both CPU and GPU at max offered rates so battery still gets 850 MHz (+55% over
+    // stock 550 MHz) and GPU stays at 1389 MHz for LSFG/Vulkan shaders.
+    cpu->top = cpu->max;
+    set_rate(cpu, cpu->max);
     if (gpu) {
-        gpu->top = gpu->stock;
-        set_rate(gpu, gpu->stock);
+        gpu->top = gpu->max;
+        set_rate(gpu, gpu->max);
     }
-
-    const u32 sweep_mhz[] = {
-        cpu->max / 1000000u, 1600, 1500, 1400, 1300, 1200, 1100, 1020, cpu->stock / 1000000u
-    };
-    u32 best_hz = cpu->stock;
-    unsigned best_real = 0;
-    char log_buf[384] = "";
-    size_t used = 0;
-
-    for (size_t i = 0; i < sizeof(sweep_mhz) / sizeof(sweep_mhz[0]); ++i) {
-        const u32 mhz = sweep_mhz[i];
-        if (!mhz || mhz * 1000000u > cpu->max) continue;
-        // Skip duplicates in sweep_mhz.
-        bool dup = false;
-        for (size_t j = 0; j < i; ++j)
-            if (sweep_mhz[j] == mhz) { dup = true; break; }
-        if (dup) continue;
-
-        const u32 hz = (mhz == cpu->max / 1000000u) ? cpu->max : mhz * 1000000u;
-        const u32 now = set_and_read_rate(cpu, hz);
-        svcSleepThread(8000000ull);
-        const unsigned real = cpu_check_mhz();
-        if (used < sizeof(log_buf) - 24)
-            used += (size_t)snprintf(log_buf + used, sizeof(log_buf) - used, "%s%u->%u",
-                                     used ? ", " : "", (now ? now : hz) / 1000000u, real);
-        // Prefer strictly higher real MHz; on near-tie (within 15 MHz), prefer lower requested clock.
-        if (real > best_real + 15u || (real + 15u >= best_real && hz < best_hz && real >= best_real)) {
-            best_real = real;
-            best_hz = hz;
-        }
-    }
-
-    cpu->top = best_hz;
-    set_rate(cpu, best_hz);
     svcSleepThread(5000000ull);
-    const unsigned final_real = cpu_check_mhz();
-    report("Clocks (%s, battery sweep): %s\n", reason, log_buf);
-    report("Clocks (%s, battery): selected CPU %u MHz (real %u MHz), GPU %u MHz (stock)\n",
-           reason, best_hz / 1000000u, final_real, gpu ? gpu->stock / 1000000u : 0u);
+    report("Clocks (%s, %s): CPU %u MHz (real %u MHz), GPU %u MHz\n", reason,
+           charging == 0 ? "battery" : charging > 0 ? "charger" : "unknown",
+           cpu->max / 1000000u, cpu_check_mhz(), gpu ? gpu->max / 1000000u : 0u);
 }
 
 // Every 2 s the charger is read. Plugged in or pulled out, re-tune clocks for charger vs battery.
@@ -961,6 +902,8 @@ static void *clock_watchdog(void *arg)
 
 static void perf_clocks_setup(void)
 {
+    const int init_charging = charger_state();
+    report("Clocks: pre-clkrst CPU check %u MHz (charging=%d)\n", cpu_check_mhz(), init_charging);
     FILE *skip = fopen(BB_DIR "/dev/no-cpu-max", "rb");
     const bool want_max = !skip;
     if (skip) fclose(skip);
@@ -1599,6 +1542,9 @@ static __attribute__((noreturn)) void return_to_launcher(int stragglers)
     const int live = bb_switch_live_threads(names, sizeof(names));
     report("Leave: stopped in %u ms; %d thread(s) still running%s%s\n", ms_since(start), live,
            live ? " (the relaunch may fail): " : "", names);
+    report("Leave: unloading dynamic game.nro\n");
+    extern void bb_switch_recomp_nro_unload(void);
+    bb_switch_recomp_nro_unload();
     const char *self = self_path[0] ? self_path : BB_DIR "/sons-of-sparta-nx2.nro";
     char args[sizeof(self_path) + 32];
     // "game" after the in-game menu's Restart: the game starts again without the launcher.

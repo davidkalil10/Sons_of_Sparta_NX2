@@ -201,6 +201,23 @@ static const char *sos_relocate_nro(uint8_t *image, uint64_t size, uint64_t base
     return NULL;
 }
 
+static uint64_t sos_nro_base = 0;
+static uint8_t *sos_nro_mem = NULL;
+
+void bb_switch_recomp_nro_unload(void) {
+    if (sos_nro_base) {
+        const Result rc = ldrRoUnloadNro(sos_nro_base);
+        printf("Recompiled NRO: unload 0x%llx -> 0x%x\n",
+               (unsigned long long)sos_nro_base, (unsigned)rc);
+        sos_nro_base = 0;
+        ldrRoExit();
+    }
+    if (sos_nro_mem) {
+        free(sos_nro_mem);
+        sos_nro_mem = NULL;
+    }
+}
+
 // Weakly referenced by runner/bbcpu/src/cpu/recomp.c on __SWITCH__.
 RcInit bb_switch_recomp_nro_init(const char *path) {
     if (!path || !*path) return NULL;
@@ -260,11 +277,16 @@ RcInit bb_switch_recomp_nro_init(const char *path) {
     const char *err = sos_relocate_nro((uint8_t *)(uintptr_t)base,
                                        (uint64_t)h.size + h.bss_size, base, &start, &missing);
     if (err) {
+        ldrRoUnloadNro(base);
+        ldrRoExit();
+        free(memory);
         printf("Recompiled NRO: %s: relocate failed: %s%s%s\n",
                path, err, missing ? " -> " : "", missing ? missing : "");
         return NULL;
     }
 
+    sos_nro_base = base;
+    sos_nro_mem = memory;
     printf("Recompiled NRO: loaded %s (%u KiB + %u KiB bss) at 0x%llx\n",
            path, h.size >> 10, h.bss_size >> 10, (unsigned long long)base);
     return (RcInit)(uintptr_t)(base + start.init_off);
