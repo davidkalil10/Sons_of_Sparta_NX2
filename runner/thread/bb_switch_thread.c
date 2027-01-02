@@ -42,6 +42,11 @@ typedef struct GuestThread {
     int left; // ended for the launcher (bb_leave_at_boundary)
     void *guest_stack;
     size_t guest_stack_size;
+    /* Cooperative Boehm GC stop-the-world state (PS4 sig=30 exception handler). */
+    void *cpu;
+    uint32_t *cpu_gc_stop;
+    uint8_t *gc_uctx;
+    _Atomic int gc_state;
     jmp_buf exit_jump;
     struct GuestThread *next;
 } GuestThread;
@@ -51,6 +56,8 @@ static _Thread_local GuestThread *current;
 
 // Leaving for the launcher (bb_leave.h).
 atomic_int bb_leave_mode;
+atomic_int bb_fast_gate;
+static atomic_int leave_gate_held;
 static _Thread_local int locks_held;      // the game's mutexes and rwlocks this thread holds
 static _Thread_local int end_at_boundary; // a skipped wait: end at the boundary regardless
 static atomic_int leave_requested;
@@ -63,6 +70,350 @@ static void (*wakers[MAX_WAKERS])(void);
 static atomic_int waker_count;
 // crash_report.c: how deep this thread is in port calls (1 inside the outermost one).
 unsigned bb_crash_port_depth(void) __attribute__((weak));
+
+void bb_leave_set_mode(int mode)
+{
+    atomic_store(&bb_leave_mode, mode);
+    if (mode != BB_LEAVE_NONE) {
+        if (!atomic_exchange(&leave_gate_held, 1))
+            atomic_fetch_add(&bb_fast_gate, 1);
+    } else {
+        if (atomic_exchange(&leave_gate_held, 0))
+            atomic_fetch_sub(&bb_fast_gate, 1);
+    }
+}
+
+/* ---- Cooperative Boehm GC Stop-The-World (PS4 sig=30) ---- */
+enum {
+    GC_TH_GUEST = 0,
+    GC_TH_HOST = 1,
+    GC_TH_HOST_SUSPENDED = 2,
+};
+
+extern void bbcpu_gc_snapshot_regs(const void *cpu, uint64_t out_r[16], uint64_t *out_rip) __attribute__((weak));
+extern uint64_t bbcpu_gc_call_handler(uintptr_t fn, uint64_t arg0, uint64_t arg1,
+                                      void *guest_stack, size_t stack_size) __attribute__((weak));
+extern void bbcpu_gc_set_tcb(uintptr_t tcb) __attribute__((weak));
+
+static _Atomic uintptr_t gc_exc_handler;
+static _Atomic uint32_t gc_stw_self_count;
+static _Atomic uint32_t gc_stw_proxy_count;
+static _Atomic uint32_t gc_stw_esrch_count;
+static pthread_mutex_t gc_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gc_resume_cond = PTHREAD_COND_INITIALIZER;
+static int gc_waker_registered;
+static _Thread_local int tls_in_gc_handler;
+
+static void gc_fast_gate_inc(void) { atomic_fetch_add_explicit(&bb_fast_gate, 1, memory_order_acq_rel); }
+static void gc_fast_gate_dec(void) { atomic_fetch_sub_explicit(&bb_fast_gate, 1, memory_order_acq_rel); }
+
+static void gc_leave_wake(void)
+{
+    pthread_mutex_lock(&gc_lock);
+    pthread_cond_broadcast(&gc_resume_cond);
+    pthread_mutex_unlock(&gc_lock);
+}
+
+static void fill_orbis_ucontext(uint8_t *uctx, const void *cpu)
+{
+    uint64_t r[16] = {0};
+    uint64_t rip = 0;
+    if (cpu && bbcpu_gc_snapshot_regs) bbcpu_gc_snapshot_regs(cpu, r, &rip);
+    memset(uctx, 0, 256);
+    uint64_t *q = (uint64_t *)uctx;
+    /* x86 encoding order in BbCpu: 0=RAX 1=RCX 2=RDX 3=RBX 4=RSP 5=RBP 6=RSI 7=RDI 8..15=R8..R15.
+     * Orbis ucontext_t: uc_mcontext starts at +0x40; GC_suspend_handler copies [0x00..0xd8]
+     * to gc_thread[0x20..0xf8], GC_push_all_stacks scans gc_thread[0x68..0xd8] (= uctx[0x48..0xb8]),
+     * and PS4Util.prx +0x270 reads mc_rsp at uctx[0xf8]. */
+    q[0x48 / 8] = r[7];  /* mc_rdi */
+    q[0x50 / 8] = r[6];  /* mc_rsi */
+    q[0x58 / 8] = r[2];  /* mc_rdx */
+    q[0x60 / 8] = r[1];  /* mc_rcx */
+    q[0x68 / 8] = r[8];  /* mc_r8  */
+    q[0x70 / 8] = r[9];  /* mc_r9  */
+    q[0x78 / 8] = r[0];  /* mc_rax */
+    q[0x80 / 8] = r[3];  /* mc_rbx */
+    q[0x88 / 8] = r[5];  /* mc_rbp */
+    q[0x90 / 8] = r[10]; /* mc_r10 */
+    q[0x98 / 8] = r[11]; /* mc_r11 */
+    q[0xa0 / 8] = r[12]; /* mc_r12 */
+    q[0xa8 / 8] = r[13]; /* mc_r13 */
+    q[0xb0 / 8] = r[14]; /* mc_r14 */
+    q[0xb8 / 8] = r[15]; /* mc_r15 */
+    q[0xe0 / 8] = rip;   /* mc_rip */
+    q[0xf8 / 8] = r[4];  /* mc_rsp */
+}
+
+enum { GC_PROXY_MAX = 32, GC_PROXY_GUEST_STACK = 65536, GC_PROXY_HOST_STACK = 256 * 1024 };
+typedef struct {
+    int created;
+    int busy;
+    pthread_t host;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    void *guest_stack;
+    GuestThread *target;
+    uintptr_t handler;
+} GcProxy;
+static GcProxy gc_proxies[GC_PROXY_MAX];
+static pthread_mutex_t gc_proxy_pool_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void *gc_proxy_main(void *arg)
+{
+    GcProxy *p = (GcProxy *)arg;
+    for (;;) {
+        pthread_mutex_lock(&p->lock);
+        while (!p->target) pthread_cond_wait(&p->cond, &p->lock);
+        GuestThread *t = p->target;
+        uintptr_t handler = p->handler;
+        pthread_mutex_unlock(&p->lock);
+
+        if (handler && t && t->gc_uctx && bbcpu_gc_call_handler) {
+            fill_orbis_ucontext(t->gc_uctx, t->cpu);
+            tls_in_gc_handler = 1;
+            current = t;
+            if (bbcpu_gc_set_tcb) bbcpu_gc_set_tcb((uintptr_t)t->tcb);
+            bbcpu_gc_call_handler(handler, 30u, (uint64_t)(uintptr_t)t->gc_uctx,
+                                  p->guest_stack, GC_PROXY_GUEST_STACK);
+            current = NULL;
+            tls_in_gc_handler = 0;
+        }
+
+        pthread_mutex_lock(&gc_lock);
+        __atomic_store_n(&t->gc_state, GC_TH_HOST, __ATOMIC_RELEASE);
+        pthread_cond_broadcast(&gc_resume_cond);
+        pthread_mutex_unlock(&gc_lock);
+        gc_fast_gate_dec();
+
+        pthread_mutex_lock(&p->lock);
+        p->target = NULL;
+        p->handler = 0;
+        pthread_mutex_unlock(&p->lock);
+
+        pthread_mutex_lock(&gc_proxy_pool_lock);
+        p->busy = 0;
+        pthread_mutex_unlock(&gc_proxy_pool_lock);
+    }
+    return NULL;
+}
+
+static int gc_dispatch_proxy(GuestThread *t, uintptr_t handler)
+{
+    pthread_mutex_lock(&gc_proxy_pool_lock);
+    GcProxy *slot = NULL;
+    for (int i = 0; i < GC_PROXY_MAX; ++i) {
+        if (gc_proxies[i].created && !gc_proxies[i].busy) {
+            gc_proxies[i].busy = 1;
+            slot = &gc_proxies[i];
+            break;
+        }
+    }
+    if (!slot) {
+        for (int i = 0; i < GC_PROXY_MAX; ++i) {
+            if (!gc_proxies[i].created) {
+                GcProxy *p = &gc_proxies[i];
+                void *gstack = active->callbacks.alloc_guest(GC_PROXY_GUEST_STACK, active->callbacks.opaque);
+                if (!gstack) break;
+                pthread_mutex_init(&p->lock, NULL);
+                pthread_cond_init(&p->cond, NULL);
+                p->guest_stack = gstack;
+                p->target = NULL;
+                p->handler = 0;
+                p->busy = 1;
+                pthread_attr_t attr;
+                pthread_attr_init(&attr);
+                pthread_attr_setstacksize(&attr, GC_PROXY_HOST_STACK);
+                if (pthread_create(&p->host, &attr, gc_proxy_main, p) == 0) {
+                    pthread_detach(p->host);
+                    p->created = 1;
+                    slot = p;
+                } else {
+                    p->busy = 0;
+                }
+                pthread_attr_destroy(&attr);
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&gc_proxy_pool_lock);
+    if (!slot) return -1;
+
+    pthread_mutex_lock(&slot->lock);
+    slot->target = t;
+    slot->handler = handler;
+    pthread_cond_signal(&slot->cond);
+    pthread_mutex_unlock(&slot->lock);
+    return 0;
+}
+
+void bbcpu_gc_bind_cpu(void *cpu, uint32_t *gc_stop)
+{
+    if (tls_in_gc_handler) return;
+    GuestThread *t = current;
+    if (!t || !cpu || !gc_stop) return;
+    t->cpu_gc_stop = gc_stop;
+    __atomic_store_n(&t->cpu, cpu, __ATOMIC_RELEASE);
+}
+
+void bbcpu_gc_safepoint(void *cpu_ptr)
+{
+    if (tls_in_gc_handler) return;
+    GuestThread *t = current;
+    if (!t || !t->cpu_gc_stop) return;
+    while (__atomic_load_n(t->cpu_gc_stop, __ATOMIC_ACQUIRE) != 0u) {
+        uint32_t prev = __atomic_load_n(t->cpu_gc_stop, __ATOMIC_ACQUIRE);
+        if (!prev) break;
+        if (!__atomic_compare_exchange_n(t->cpu_gc_stop, &prev, prev - 1u, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+            continue;
+        uintptr_t handler = __atomic_load_n(&gc_exc_handler, __ATOMIC_ACQUIRE);
+        if (handler && t->gc_uctx && bbcpu_gc_call_handler) {
+            fill_orbis_ucontext(t->gc_uctx, cpu_ptr ? cpu_ptr : t->cpu);
+            tls_in_gc_handler = 1;
+            bbcpu_gc_call_handler(handler, 30u, (uint64_t)(uintptr_t)t->gc_uctx, NULL, 0);
+            tls_in_gc_handler = 0;
+        }
+        gc_fast_gate_dec();
+    }
+}
+
+void bb_gc_enter_host(void)
+{
+    if (tls_in_gc_handler) return;
+    GuestThread *t = current;
+    if (!t || !t->cpu_gc_stop) return;
+    __atomic_store_n(&t->gc_state, GC_TH_HOST, __ATOMIC_SEQ_CST);
+    if (__builtin_expect(__atomic_load_n(t->cpu_gc_stop, __ATOMIC_SEQ_CST) != 0u, 0)) {
+        int expected = GC_TH_HOST;
+        if (__atomic_compare_exchange_n(&t->gc_state, &expected, GC_TH_GUEST, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            bbcpu_gc_safepoint(t->cpu);
+            __atomic_store_n(&t->gc_state, GC_TH_HOST, __ATOMIC_SEQ_CST);
+        }
+    }
+}
+
+void bb_gc_leave_host(void)
+{
+    if (tls_in_gc_handler) return;
+    GuestThread *t = current;
+    if (!t || !t->cpu_gc_stop) return;
+    for (;;) {
+        int expected = GC_TH_HOST;
+        if (__builtin_expect(__atomic_compare_exchange_n(&t->gc_state, &expected, GC_TH_GUEST, 0,
+                                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE), 1))
+            break;
+        if (expected != GC_TH_HOST_SUSPENDED) break;
+        pthread_mutex_lock(&gc_lock);
+        while (__atomic_load_n(&t->gc_state, __ATOMIC_ACQUIRE) == GC_TH_HOST_SUSPENDED && !bb_leaving()) {
+            pthread_cond_wait(&gc_resume_cond, &gc_lock);
+        }
+        pthread_mutex_unlock(&gc_lock);
+        if (bb_leaving()) {
+            __atomic_store_n(&t->gc_state, GC_TH_GUEST, __ATOMIC_RELEASE);
+            break;
+        }
+    }
+    if (__builtin_expect(__atomic_load_n(t->cpu_gc_stop, __ATOMIC_ACQUIRE) != 0u, 0)) {
+        bbcpu_gc_safepoint(t->cpu);
+    }
+}
+
+void bbcpu_gc_nested_enter(void)
+{
+    if (tls_in_gc_handler) return;
+    GuestThread *t = current;
+    if (!t || !t->cpu_gc_stop) return;
+    if (__atomic_load_n(&t->gc_state, __ATOMIC_ACQUIRE) != GC_TH_GUEST)
+        bb_gc_leave_host();
+}
+
+void bbcpu_gc_nested_leave(void)
+{
+    if (tls_in_gc_handler) return;
+    GuestThread *t = current;
+    if (!t || !t->cpu_gc_stop) return;
+    if (bb_crash_port_depth && bb_crash_port_depth() > 0)
+        bb_gc_enter_host();
+}
+
+int bb_gc_install_exception_handler(int signum, uintptr_t handler)
+{
+    fprintf(stderr, "GC_EXC: InstallExceptionHandler(sig=%d, handler=%#llx)\n",
+            signum, (unsigned long long)handler);
+    if (signum == 30) {
+        __atomic_store_n(&gc_exc_handler, handler, __ATOMIC_RELEASE);
+        if (!gc_waker_registered) {
+            gc_waker_registered = 1;
+            bb_leave_add_waker(gc_leave_wake);
+        }
+    }
+    return 0;
+}
+
+static GuestThread *find_thread(const void *handle);
+
+int bb_gc_raise_exception(uintptr_t thread_handle, int signum)
+{
+    if (signum != 30) return ERR(ESRCH);
+    uintptr_t handler = __atomic_load_n(&gc_exc_handler, __ATOMIC_ACQUIRE);
+    if (!handler || bb_leaving()) return ERR(ESRCH);
+    GuestThread *t = find_thread((const void *)thread_handle);
+    if (!t || t == current || t->finished || t->left || t->native_entry ||
+        !__atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE) || !t->cpu_gc_stop || !t->gc_uctx) {
+        uint32_t e = __atomic_add_fetch(&gc_stw_esrch_count, 1, __ATOMIC_RELAXED);
+        if (e <= 10 || (e % 100) == 0) {
+            fprintf(stderr, "GC_EXC: RaiseException skip #%u (thread=%#llx, sig=%d) -> ESRCH\n",
+                    e, (unsigned long long)thread_handle, signum);
+        }
+        return ERR(ESRCH);
+    }
+
+    /* If a proxy from the previous GC cycle is finishing its unwind, wait briefly for it. */
+    if (__atomic_load_n(&t->gc_state, __ATOMIC_ACQUIRE) == GC_TH_HOST_SUSPENDED) {
+        pthread_mutex_lock(&gc_lock);
+        while (__atomic_load_n(&t->gc_state, __ATOMIC_ACQUIRE) == GC_TH_HOST_SUSPENDED && !bb_leaving()) {
+            pthread_cond_wait(&gc_resume_cond, &gc_lock);
+        }
+        pthread_mutex_unlock(&gc_lock);
+        if (bb_leaving() || t->finished || t->left) return ERR(ESRCH);
+    }
+
+    /* Dekker protocol with bb_gc_enter_host():
+     * 1. Increment gc_stop (SEQ_CST) and fast_gate so T stops at any guest safepoint or host entry.
+     * 2. Try to claim T if it is already parked in GC_TH_HOST. */
+    gc_fast_gate_inc();
+    __atomic_fetch_add(t->cpu_gc_stop, 1u, __ATOMIC_SEQ_CST);
+
+    int expected = GC_TH_HOST;
+    if (__atomic_compare_exchange_n(&t->gc_state, &expected, GC_TH_HOST_SUSPENDED, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        /* Claimed T while parked in host! Proxy will handle this suspend, so undo cpu_gc_stop. */
+        __atomic_fetch_sub(t->cpu_gc_stop, 1u, __ATOMIC_RELEASE);
+        if (gc_dispatch_proxy(t, handler) != 0) {
+            pthread_mutex_lock(&gc_lock);
+            __atomic_store_n(&t->gc_state, GC_TH_HOST, __ATOMIC_RELEASE);
+            pthread_cond_broadcast(&gc_resume_cond);
+            pthread_mutex_unlock(&gc_lock);
+            gc_fast_gate_dec();
+            return ERR(ESRCH);
+        }
+        uint32_t pc = __atomic_add_fetch(&gc_stw_proxy_count, 1, __ATOMIC_RELAXED);
+        if (pc <= 5 || (pc % 100) == 0) {
+            fprintf(stderr, "GC_EXC: STW proxy #%u (thread=%s, self=%u)\n",
+                    pc, t->name, __atomic_load_n(&gc_stw_self_count, __ATOMIC_RELAXED));
+        }
+        return 0;
+    }
+
+    /* T is in GC_TH_GUEST (or will see gc_stop != 0 in bb_gc_enter_host) and will run handler itself. */
+    uint32_t sc = __atomic_add_fetch(&gc_stw_self_count, 1, __ATOMIC_RELAXED);
+    if (sc <= 5 || (sc % 100) == 0) {
+        fprintf(stderr, "GC_EXC: STW self #%u (thread=%s, proxy=%u)\n",
+                sc, t->name, __atomic_load_n(&gc_stw_proxy_count, __ATOMIC_RELAXED));
+    }
+    return 0;
+}
 
 static void guest_write(void *address, size_t bytes)
 {
@@ -96,11 +447,11 @@ static size_t tls_offset(void)
 static int prepare_tls(GuestThread *thread)
 {
     const size_t offset = tls_offset();
-    uint8_t *block = active->callbacks.alloc_guest(offset + 256,
+    uint8_t *block = active->callbacks.alloc_guest(offset + 512,
                                                     active->callbacks.opaque);
     if (!block || ((uintptr_t)block & (active->main_tls_align - 1)))
         return -1;
-    memset(block, 0, offset + 256);
+    memset(block, 0, offset + 512);
     if (active->main_tls_filesz)
         memcpy(block, active->main_tls_template,
                (size_t)active->main_tls_filesz);
@@ -111,6 +462,7 @@ static int prepare_tls(GuestThread *thread)
     tcb[2] = (uintptr_t)thread;
     thread->tls_block = block;
     thread->tcb = tcb;
+    thread->gc_uctx = (uint8_t *)(tcb + 32);
     return 0;
 }
 
@@ -531,6 +883,20 @@ static void *host_start(void *argument)
             : active->callbacks.enter_guest(
                   thread->entry, thread->argument, thread->guest_stack,
                   thread->guest_stack_size, active->callbacks.opaque);
+    /* Drain any pending GC suspend or active proxy before marking finished so GC_stop_world never hangs. */
+    if (!bb_leaving()) {
+        if (__atomic_load_n(&thread->gc_state, __ATOMIC_ACQUIRE) == GC_TH_HOST_SUSPENDED) {
+            pthread_mutex_lock(&gc_lock);
+            while (__atomic_load_n(&thread->gc_state, __ATOMIC_ACQUIRE) == GC_TH_HOST_SUSPENDED && !bb_leaving()) {
+                pthread_cond_wait(&gc_resume_cond, &gc_lock);
+            }
+            pthread_mutex_unlock(&gc_lock);
+        }
+        if (thread->cpu && thread->cpu_gc_stop &&
+            __atomic_load_n(thread->cpu_gc_stop, __ATOMIC_ACQUIRE) != 0u) {
+            bbcpu_gc_safepoint(thread->cpu);
+        }
+    }
     if (bb_switch_sched_forget) bb_switch_sched_forget();
     pthread_mutex_lock(&active->lock);
     thread->finished = 1;
@@ -818,6 +1184,7 @@ static int is_main_thread(void)
 // so, bb_leave_set_main_only) every game thread.
 static int leaving_thread(void)
 {
+    if (tls_in_gc_handler) return 0;
     GuestThread *thread = current;
     if (!thread) return 0;
     if (thread->host_owned) return is_main_thread();
@@ -859,7 +1226,7 @@ void bb_leave_at_boundary(void)
         // The others end now, at their next call into the port whatever locks they hold: left
         // running, a failed call could come back to game code holding a lock (a Dantelion panic).
         atomic_store(&main_only, 0);
-        atomic_store(&bb_leave_mode, BB_LEAVE_FORCE);
+        bb_leave_set_mode(BB_LEAVE_FORCE);
         longjmp(*main_leave_point, 1);
     }
 }
@@ -884,7 +1251,7 @@ void bbcpu_fatal_leave(void)
         let_go_of_held_locks();
         thread->left = 1;
         atomic_store(&main_only, 0);
-        atomic_store(&bb_leave_mode, BB_LEAVE_FORCE);
+        bb_leave_set_mode(BB_LEAVE_FORCE);
         longjmp(*main_leave_point, 1);
     }
 }

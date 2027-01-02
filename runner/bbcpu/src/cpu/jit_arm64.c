@@ -525,6 +525,12 @@ typedef struct {
  * (block chaining); until then it goes to the slow path that returns to the dispatcher. */
 static void exit_to(Tx *t, uint64_t rip) {
     A64 *a = &t->a;
+    /* Cooperative GC safepoint on backward branches (loops/spinlocks): 2 instructions,
+     * not-taken outside GC; skips the chained branch and returns to bbcpu_jit_run when gc_stop != 0. */
+    if (rip <= t->rip) {
+        a64_ldr_uoff(a, 2, TA, CPU, OFF(gc_stop));
+        a64_cbnz(a, 0, TA, 2);
+    }
     uint32_t *site = a64_here(a);
     a64_b(a, 1);
     a64_mov_imm(a, TA, rip);
@@ -3060,6 +3066,13 @@ int bbcpu_jit_run(BbCpu *cpu, uint64_t stop) {
     x86_to_jit(cpu);
     cpu->jit_link = 0;
     while (cpu->rip != stop) {
+        if (__builtin_expect(__atomic_load_n(&cpu->gc_stop, __ATOMIC_ACQUIRE) != 0, 0) &&
+            bbcpu_gc_safepoint) {
+            cpu->jit_link = 0;
+            jit_to_x86(cpu);
+            bbcpu_gc_safepoint(cpu);
+            x86_to_jit(cpu);
+        }
         if (__builtin_expect(cpu->rip == BB_GUARD_RETURN, 0)) {
             cpu->jit_link = 0;
             jit_to_x86(cpu);

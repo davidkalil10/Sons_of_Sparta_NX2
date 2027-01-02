@@ -71,3 +71,9 @@ int32_t bb_switch_thread_spawn_native(void **out, void *(*entry)(void *), void *
                                       uint64_t stack, const char *name);
 int32_t bb_switch_thread_join_native(void *thread, void **result);
 void bb_switch_thread_exit_native(void *value) __attribute__((noreturn));
+
+// Cooperative Boehm GC Stop-The-World (PS4 sceKernelInstallExceptionHandler / sceKernelRaiseException).
+int bb_gc_install_exception_handler(int signum, uintptr_t handler);
+int bb_gc_raise_exception(uintptr_t thread, int signum);
+void bb_gc_enter_host(void);
+void bb_gc_leave_host(void);

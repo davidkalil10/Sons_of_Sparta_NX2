@@ -7,6 +7,7 @@
 #include <time.h>
 #include "bb_switch_cpu.h"
 #include "../sync/bb_futex.h"
+#include "../thread/bb_switch_thread.h"
 
 static pthread_mutex_t sos_once_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sos_once_cond = PTHREAD_COND_INITIALIZER;
@@ -112,19 +113,11 @@ static const char *sos_kernel_get_sandbox_word(void)
 static int sos_kernel_noop_ok(void) { return 0; }
 static int sos_kernel_install_exception_handler(int signum, uintptr_t handler)
 {
-    fprintf(stderr, "GC_EXC: InstallExceptionHandler(sig=%d, handler=%#llx)\n",
-            signum, (unsigned long long)handler);
-    return 0;
+    return bb_gc_install_exception_handler(signum, handler);
 }
 static int sos_kernel_raise_exception(uintptr_t thread, int signum)
 {
-    static uint32_t raise_count = 0;
-    uint32_t c = __atomic_add_fetch(&raise_count, 1, __ATOMIC_RELAXED);
-    if (c <= 10 || (c % 50) == 0) {
-        fprintf(stderr, "GC_EXC: RaiseException #%u (thread=%#llx, sig=%d) -> ESRCH\n",
-                c, (unsigned long long)thread, signum);
-    }
-    return (int)0x80020003u; /* SCE_KERNEL_ERROR_ESRCH */
+    return bb_gc_raise_exception(thread, signum);
 }
 static int sos_getpid(void) { return 1; }
 static uintptr_t sos_signal_stub(int sig, uintptr_t handler) { (void)sig; (void)handler; return 0; }
@@ -389,7 +382,19 @@ static int sos_ef_wait(SosEventFlag *ef, uint64_t bit_pattern, uint32_t wait_mod
                 break;
             }
         } else {
-            pthread_cond_wait(&e->cond, &e->lock);
+            struct timespec slice;
+            clock_gettime(CLOCK_REALTIME, &slice);
+            slice.tv_nsec += 100000000L; /* 100 ms */
+            if (slice.tv_nsec >= 1000000000L) {
+                slice.tv_sec += 1;
+                slice.tv_nsec -= 1000000000L;
+            }
+            pthread_cond_timedwait(&e->cond, &e->lock, &slice);
+            if (bb_leave_requested()) {
+                rc = (int)0x80020059u; // ECANCELED
+                bb_leave_skip_wait(0);
+                break;
+            }
         }
     }
     if (e->canceled) rc = (int)0x80020059u; // ECANCELED

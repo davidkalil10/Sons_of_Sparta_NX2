@@ -3,6 +3,8 @@
 #include "bb_leave.h"
 
 atomic_int bb_leave_mode;
+atomic_int bb_fast_gate;
+void bb_leave_set_mode(int mode) { (void)mode; }
 int bb_leave_active(void) { return 0; }
 void bb_leave_lock_held(void (*release)(void *key), void *key) { (void)release; (void)key; }
 void bb_leave_lock_let_go(void *key) { (void)key; }

@@ -20,6 +20,9 @@ enum {
 };
 
 extern atomic_int bb_leave_mode;
+extern atomic_int bb_fast_gate;
+
+void bb_leave_set_mode(int mode);
 
 static inline int bb_leaving(void)
 {

@@ -132,11 +132,19 @@ typedef struct BbCpu {
     uint32_t recomp_pending;
     /* Host calls not yet added to the shared count (recomp.c), here rather than in TLS. */
     uint32_t host_pending;
+    /* Cooperative GC stop-the-world flag (must remain last to preserve BbCpu ABI for AOT NROs). */
+    uint32_t gc_stop;
 } BbCpu;
 _Static_assert(__builtin_offsetof(BbCpu, v) == 144 && __builtin_offsetof(BbCpu, mxcsr) == 656,
                "BbCpu layout shared by the interpreter and the recompiled library");
 /* This thread's guest CPU (NULL before it first runs guest code). */
 BbCpu *bbcpu_tls_cpu(void);
+
+/* Optional cooperative GC stop-the-world hooks (implemented by runner/thread/bb_switch_thread.c). */
+extern void bbcpu_gc_bind_cpu(void *cpu, uint32_t *gc_stop) __attribute__((weak));
+extern void bbcpu_gc_safepoint(void *cpu) __attribute__((weak));
+extern void bbcpu_gc_nested_enter(void) __attribute__((weak));
+extern void bbcpu_gc_nested_leave(void) __attribute__((weak));
 
 /* Operand of a decoded instruction (compact copy of Zydis's). */
 enum { OP_NONE, OP_REG, OP_MEM, OP_IMM, OP_AGEN };

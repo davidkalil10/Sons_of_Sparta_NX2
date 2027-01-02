@@ -293,7 +293,25 @@ static BbCpu *current_cpu(void) {
     watch_init(cpu);
     tls_cpu = cpu;
     cpu_slot_add(cpu);
+    if (bbcpu_gc_bind_cpu) bbcpu_gc_bind_cpu(cpu, &cpu->gc_stop);
     return cpu;
+}
+
+void bbcpu_gc_snapshot_regs(const void *cpu_ptr, uint64_t out_r[16], uint64_t *out_rip) {
+    const BbCpu *cpu = (const BbCpu *)cpu_ptr;
+    memcpy(out_r, cpu->r, sizeof(cpu->r));
+    *out_rip = cpu->rip;
+}
+
+uint64_t bbcpu_gc_call_handler(uintptr_t fn, uint64_t arg0, uint64_t arg1,
+                               void *guest_stack, size_t stack_size) {
+    uint64_t args[2] = { arg0, arg1 };
+    if (guest_stack) return bbcpu_call_on_stack(fn, 2, args, guest_stack, stack_size);
+    return bbcpu_call(fn, 2, args);
+}
+
+void bbcpu_gc_set_tcb(uintptr_t tcb) {
+    bbcpu_set_thread_pointer(tcb);
 }
 
 uint64_t bbcpu_guest_rip(void) { return tls_cpu ? tls_cpu->rip : 0; }
@@ -341,6 +359,8 @@ uint64_t bbcpu_call(uintptr_t fn, int count, const uint64_t *args) {
         saved = *cpu;
         rsp = cpu->r[RSP] - RED_ZONE - 64;
     }
+    const int nested = cpu->depth > 0;
+    if (nested && bbcpu_gc_nested_enter) bbcpu_gc_nested_enter();
     ++cpu->depth;
     const uint64_t result = run_call(cpu, fn, count, args, rsp);
     --cpu->depth;
@@ -349,12 +369,13 @@ uint64_t bbcpu_call(uintptr_t fn, int count, const uint64_t *args) {
         const uint32_t recomp_pending = cpu->recomp_pending;
         const uint64_t rax = cpu->r[RAX];
         const BbVec xmm0 = cpu->v[0];
-        *cpu = saved;
+        memcpy(cpu, &saved, __builtin_offsetof(BbCpu, gc_stop));
         cpu->instructions = instructions;
         cpu->recomp_pending = recomp_pending;
         (void)rax;
         (void)xmm0;
     }
+    if (nested && bbcpu_gc_nested_leave) bbcpu_gc_nested_leave();
     return result;
 }
 
@@ -366,6 +387,7 @@ void bbcpu_call_full(uintptr_t fn, const uint64_t gpr[6], const uint8_t xmm[8][1
     if (cpu->depth) {
         BbCpu saved = *cpu;
         for (int i = 0; i < 8; ++i) memcpy(cpu->v[i].b, xmm[i], 16);
+        if (bbcpu_gc_nested_enter) bbcpu_gc_nested_enter();
         ++cpu->depth;
         out_gpr[0] = run_call(cpu, fn, 6, gpr, cpu->r[RSP] - RED_ZONE - 64);
         --cpu->depth;
@@ -374,9 +396,10 @@ void bbcpu_call_full(uintptr_t fn, const uint64_t gpr[6], const uint8_t xmm[8][1
         memcpy(out_xmm[1], cpu->v[1].b, 16);
         const uint64_t instructions = cpu->instructions;
         const uint32_t recomp_pending = cpu->recomp_pending;
-        *cpu = saved;
+        memcpy(cpu, &saved, __builtin_offsetof(BbCpu, gc_stop));
         cpu->instructions = instructions;
         cpu->recomp_pending = recomp_pending;
+        if (bbcpu_gc_nested_leave) bbcpu_gc_nested_leave();
         return;
     }
     for (int i = 0; i < 8; ++i) memcpy(cpu->v[i].b, xmm[i], 16);

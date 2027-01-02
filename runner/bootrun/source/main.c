@@ -1365,7 +1365,7 @@ static int leave_game(const atomic_int *main_done)
     // FD4's job wait (+0x21b8798, game code with no call into the port) for work no thread is left
     // to do.
     bb_leave_set_main_only(1);
-    atomic_store(&bb_leave_mode, BB_LEAVE_DRAIN);
+    bb_leave_set_mode(BB_LEAVE_DRAIN);
     for (unsigned waited = 0; !atomic_load(main_done) && waited < 3000; waited += 20) {
         bb_leave_wake_all();
         svcSleepThread(20000000ull);
@@ -1405,7 +1405,7 @@ static int leave_game(const atomic_int *main_done)
                atomic_load(main_done) ? "" : "main, ", names);
         bb_crash_report_where();
         log_sync();
-        if (!forced) atomic_store(&bb_leave_mode, BB_LEAVE_FORCE);
+        if (!forced) bb_leave_set_mode(BB_LEAVE_FORCE);
     }
     return -1;
 }

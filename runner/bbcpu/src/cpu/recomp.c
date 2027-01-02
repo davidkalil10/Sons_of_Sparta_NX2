@@ -694,6 +694,10 @@ static inline int call_fast(BbCpu *cpu, const Lookup *entry) {
 }
 
 static void rc_call(BbCpu *cpu, uint64_t target, uint64_t next) {
+    if (__builtin_expect(__atomic_load_n(&cpu->gc_stop, __ATOMIC_ACQUIRE) != 0, 0) &&
+        bbcpu_gc_safepoint) {
+        bbcpu_gc_safepoint(cpu);
+    }
     const Lookup *entry = table && !used_marks ? lookup_entry(target) : NULL;
     const RcFn fn = entry ? entry->fn : bbcpu_recomp_at(target);
     if (!fn && call_fast(cpu, entry)) {
@@ -713,6 +717,10 @@ static void rc_call(BbCpu *cpu, uint64_t target, uint64_t next) {
 }
 
 static void rc_tail(BbCpu *cpu) {
+    if (__builtin_expect(__atomic_load_n(&cpu->gc_stop, __ATOMIC_ACQUIRE) != 0, 0) &&
+        bbcpu_gc_safepoint) {
+        bbcpu_gc_safepoint(cpu);
+    }
     const Lookup *entry = table && !used_marks ? lookup_entry(cpu->rip) : NULL;
     const RcFn fn = entry ? entry->fn : bbcpu_recomp_at(cpu->rip);
     if (!fn) {

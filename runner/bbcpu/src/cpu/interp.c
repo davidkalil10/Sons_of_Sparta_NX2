@@ -1079,6 +1079,10 @@ void bbcpu_run(BbCpu *cpu, uint64_t stop) {
     }
     if (bbcpu_jit_run(cpu, stop)) return;
     while (cpu->rip != stop) {
+        if (__builtin_expect(__atomic_load_n(&cpu->gc_stop, __ATOMIC_ACQUIRE) != 0, 0) &&
+            bbcpu_gc_safepoint) {
+            bbcpu_gc_safepoint(cpu);
+        }
         sample_block(cpu);
         if (__builtin_expect(cpu->rip == BB_GUARD_RETURN, 0)) {
             bbcpu_guard_return(cpu);

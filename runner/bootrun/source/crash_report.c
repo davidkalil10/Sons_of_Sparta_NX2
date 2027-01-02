@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <pthread.h>
 #include "../../thread/bb_leave.h"
+#include "../../thread/bb_switch_thread.h"
 #include "crash_report.h"
 #include <switch.h>
 #include <cpu/bbcpu.h>
@@ -33,10 +34,12 @@ static _Thread_local struct { uintptr_t target, rip, sp; unsigned active; } rece
 static size_t hash(uintptr_t target) { return (target >> 3) * 2654435761u & (TABLE_SIZE-1); }
 
 // Integer arguments only, an integer result, no look at the guest stack.
+// NOTE: Potentially blocking lock acquisitions (MutexLock/RwlockRdlock/RwlockWrlock) are excluded
+// so every blocking host call goes through enter()/leave() for cooperative Boehm GC STW.
 static const char *const fast_imports[] = {
-    "scePthreadMutexLock", "scePthreadMutexUnlock", "scePthreadMutexTrylock",
-    "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_mutex_trylock",
-    "scePthreadRwlockRdlock", "scePthreadRwlockWrlock", "scePthreadRwlockUnlock",
+    "scePthreadMutexUnlock", "scePthreadMutexTrylock",
+    "pthread_mutex_unlock", "pthread_mutex_trylock",
+    "scePthreadRwlockUnlock",
     "scePthreadCondSignal", "scePthreadCondBroadcast", "pthread_cond_signal", "pthread_cond_broadcast",
     "scePthreadSelf", "pthread_self",
     "memcpy", "memset", "memmove", "memcmp", "strlen", "strcmp", "strncmp", "strchr",
@@ -302,6 +305,7 @@ static void *enter(uintptr_t target,uintptr_t rip,uintptr_t sp)
             atomic_store_explicit(&hitch_host[hitch_slot], target, memory_order_relaxed);
     }
     if (!host_depth++) {
+        bb_gc_enter_host();
         uint32_t x = host_pick;
         x ^= x << 13; x ^= x >> 17; x ^= x << 5;
         host_pick = x;
@@ -363,11 +367,15 @@ static void leave(void *first)
     recent.active=0;
     if (host_depth == 1 && (hitch_slot == 0 || hitch_slot == 1))
         atomic_store_explicit(&hitch_host[hitch_slot], 0, memory_order_relaxed);
-    if (host_depth && !--host_depth && host_timed) {
-        const uint64_t spent = (armGetSystemTick() - host_start) * HOST_TIMED_EVERY;
-        host_ticks += spent;
-        host_profile_add(host_target, spent);
-        if (wait_timed) wait_add(spent), wait_timed = 0;
+    int exited_outermost = 0;
+    if (host_depth && !--host_depth) {
+        exited_outermost = 1;
+        if (host_timed) {
+            const uint64_t spent = (armGetSystemTick() - host_start) * HOST_TIMED_EVERY;
+            host_ticks += spent;
+            host_profile_add(host_target, spent);
+            if (wait_timed) wait_add(spent), wait_timed = 0;
+        }
     }
     if (first) {
         Import *im = first;
@@ -377,6 +385,7 @@ static void leave(void *first)
     // + and - held: a game thread out of its outermost port call ends here when it holds none of
     // the game's locks (thread/bb_leave.h).
     if (__builtin_expect(bb_leaving(), 0) && !host_depth) bb_leave_at_boundary();
+    if (exited_outermost) bb_gc_leave_host();
 }
 
 // Where the busiest threads are, sampled 1000 times a second from a host thread: each
@@ -579,7 +588,7 @@ void bb_crash_guest(uintptr_t image)
     bbcpu_set_host_result_trace(note_error); // errors always counted
     start_rip_sampler();
     bbcpu_set_host_trace(enter,leave,(uintptr_t)__code_start,(uintptr_t)__rodata_start);
-    bbcpu_set_fast_host_gate((const int *)&bb_leave_mode);
+    bbcpu_set_fast_host_gate((const int *)&bb_fast_gate);
 }
 
 void bb_crash_prepare(void)
