@@ -208,6 +208,10 @@ def main():
     expected = {"/Bloodborne.xml": args.xml.read_bytes()}
     for grade in ("platinum", "gold", "silver", "bronze"):
         expected[f"/trophy-icons/{grade}.png"] = (args.trophy_icons / f"{grade}.png").read_bytes()
+    cheats_dir = Path(__file__).resolve().parent / "release" / "user" / "cheats"
+    if cheats_dir.is_dir():
+        for p in sorted(cheats_dir.glob("*.json")):
+            expected[f"/cheats/{p.name}"] = p.read_bytes()
     verify_assets(nro, size, expected)
     print(f"PASS NRO ({len(nro):,} bytes), SHA-256 {hashlib.sha256(nro).hexdigest()}")
 
