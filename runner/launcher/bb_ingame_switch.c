@@ -311,8 +311,7 @@ static void run_menu(PadState *pad)
         report("In-game menu: not shown (out of memory)\n");
         return;
     }
-    bb_launcher_online_add(menu, settings_path, NULL, 1, report); // after Settings
-    if (bb_launcher_extend) bb_launcher_extend(menu, !(bb_switch_online_active && bb_switch_online_active()));
+    if (bb_launcher_extend) bb_launcher_extend(menu, 1);
     add_trophies(menu);
     bb_launcher_set_ingame(menu, 1);
     bb_launcher_set_live_fps(menu, bb_frame_rate_unlocked());
