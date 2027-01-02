@@ -146,11 +146,12 @@ set(BB_NRO_ICON "" CACHE FILEPATH "256x256 JPEG icon for the homebrew menu")
 # The RomFS: the built-in patch file (runtime/patches) at its root and shadPS4's trophy grade icons
 # (release/trophy-icons) in trophy-icons/.
 set(BB_ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")
-file(GLOB BB_ROMFS_INPUTS "${BB_RUNTIME}/patches/*" "${BB_ROOT}/release/trophy-icons/*.png")
+file(GLOB BB_ROMFS_INPUTS "${BB_RUNTIME}/patches/*" "${BB_ROOT}/release/trophy-icons/*.png" "${BB_ROOT}/release/user/cheats/*.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BB_ROMFS_INPUTS})
 file(REMOVE_RECURSE "${BB_ROMFS_DIR}")
 file(COPY "${BB_RUNTIME}/patches/" DESTINATION "${BB_ROMFS_DIR}")
 file(COPY "${BB_ROOT}/release/trophy-icons" DESTINATION "${BB_ROMFS_DIR}")
+file(COPY "${BB_ROOT}/release/user/cheats" DESTINATION "${BB_ROMFS_DIR}")
 if(BB_NRO_ICON AND EXISTS "${BB_NRO_ICON}")
     nx_create_nro(bloodborne-ounce NACP bloodborne-ounce.nacp ICON "${BB_NRO_ICON}" ROMFS "${BB_ROMFS_DIR}")
 else()

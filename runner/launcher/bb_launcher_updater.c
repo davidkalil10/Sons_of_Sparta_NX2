@@ -607,7 +607,7 @@ static void *bg_download_worker(void *arg)
     pthread_mutex_unlock(&g_lock);
     char detail[128];
     snprintf(detail, sizeof(detail), "Saved %zu KiB to user/bg.png.", got >> 10);
-    set_status(UPD_DONE, "Background updated!", detail);
+    set_status(UPD_UP_TO_DATE, "Background updated!", detail);
 out:
 #ifdef __SWITCH__
     if (sock_ok) socketExit();
@@ -627,17 +627,8 @@ static int activate_bg_download(void *context, BbLauncher *menu)
     if (g_config_path[0])
         bb_config_get(g_config_path, "bg_url", g_bg_url, sizeof(g_bg_url));
     if (!g_bg_url[0]) {
-        pthread_mutex_lock(&g_lock);
-        g_phase = UPD_FAILED;
-        g_worker_done = 1;
-        snprintf(g_status_text, sizeof(g_status_text), "No bg_url set in config.ini");
-        snprintf(g_status_detail, sizeof(g_status_detail), "Add: bg_url = https://... (direct PNG link)");
-        ++g_serial;
-        pthread_mutex_unlock(&g_lock);
-        g_notice_open = 1;
-        g_seen = 0;
-        bb_launcher_updater_tick(menu);
-        return BB_LAUNCHER_RESULT_NONE;
+        snprintf(g_bg_url, sizeof(g_bg_url),
+                 "https://www.metacritic.com/a/img/resize/4e67a8a965e07bcc2805a121b751be75c7f4b683/catalog/provider/7/2/7-1771279344.jpg?auto=webp&fit=contain&height=960&quality=70");
     }
 
     pthread_mutex_lock(&g_lock);

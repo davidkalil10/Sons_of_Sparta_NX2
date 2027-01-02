@@ -250,8 +250,30 @@ static int add_mods(BbLauncher *menu)
     return page;
 }
 
+static void install_bundled_cheats(void)
+{
+#ifdef __SWITCH__
+    const char *dst = BB_LAUNCHER_FOLDER "/user/cheats/CUSA57767_01.01.json";
+    struct stat st;
+    if (stat(dst, &st) == 0) return;
+    FILE *src = fopen("romfs:/cheats/CUSA57767_01.01.json", "rb");
+    if (!src) return;
+    mkdir(BB_LAUNCHER_FOLDER "/user", 0755);
+    mkdir(BB_LAUNCHER_FOLDER "/user/cheats", 0755);
+    FILE *out = fopen(dst, "wb");
+    if (out) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), src)) > 0) fwrite(buf, 1, n, out);
+        fclose(out);
+    }
+    fclose(src);
+#endif
+}
+
 void bb_launcher_extend(BbLauncher *menu, int offline)
 {
+    install_bundled_cheats();
     free(g_items);
     g_items = NULL;
     g_count = bb_user_mods_list(BB_LAUNCHER_FOLDER, &g_items);
