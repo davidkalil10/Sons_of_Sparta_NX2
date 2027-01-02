@@ -22,7 +22,7 @@
 #include <sys/stat.h>
 
 #ifndef BB_LAUNCHER_FOLDER
-#define BB_LAUNCHER_FOLDER "sdmc:/switch/bloodborne-ounce"
+#define BB_LAUNCHER_FOLDER "sdmc:/switch/sons-of-sparta-nx2"
 #endif
 
 // The pages' rows point into these for as long as the menu lives (the process, on the console).
