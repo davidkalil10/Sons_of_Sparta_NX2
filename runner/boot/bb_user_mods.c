@@ -14,7 +14,8 @@
 
 #define EBOOT_BASE 0x400000ull
 
-static const char *const BLOODBORNE_IDS[] = {"CUSA00900", "CUSA00207", "CUSA00208",
+static const char *const BLOODBORNE_IDS[] = {"CUSA57767",
+                                             "CUSA00900", "CUSA00207", "CUSA00208",
                                              "CUSA00299", "CUSA01363", "CUSA03179",
                                              "CUSA03173", "CUSA03014", "CUSA03023"};
 
