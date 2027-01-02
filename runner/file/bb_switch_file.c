@@ -253,9 +253,9 @@ size_t bb_switch_file_mods(const char *mods_dir, const char *choice, const char 
         }
         char probe[1024];
         struct stat st;
-        if (snprintf(probe, sizeof(probe), "%s/%s/dvdroot_ps4", mods_dir, entry->d_name) >= (int)sizeof(probe) ||
+        if (snprintf(probe, sizeof(probe), "%s/%s/Media", mods_dir, entry->d_name) >= (int)sizeof(probe) ||
             stat(probe, &st) || !S_ISDIR(st.st_mode)) {
-            report("Mods: %s/%s has no dvdroot_ps4 folder; skipped\n", mods_dir, entry->d_name);
+            report("Mods: %s/%s has no Media folder; skipped\n", mods_dir, entry->d_name);
             continue;
         }
         names[count] = strdup(entry->d_name);
@@ -276,7 +276,7 @@ size_t bb_switch_file_mods(const char *mods_dir, const char *choice, const char 
     for (size_t i = 0; i < count && mod_root_count < MAX_MODS; ++i) {
         char *root = mod_roots[mod_root_count];
         if (snprintf(root, sizeof(mod_roots[0]), "%s/%s", mods_dir, names[i]) < (int)sizeof(mod_roots[0])) {
-            char rel[512] = "/dvdroot_ps4";
+            char rel[512] = "/Media";
             const size_t before = mod_count;
             mod_walk(root, rel, strlen(rel), (unsigned char)mod_root_count);
             report("Mods: %s, %zu files\n", names[i], mod_count - before);

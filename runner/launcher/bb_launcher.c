@@ -21,6 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef __SWITCH__
+#include <png.h>
+#endif
 
 // stb_truetype, static to this file (the trophy popup has its own copy). Its unused functions
 // and its own loose ends would each warn.
@@ -100,6 +103,9 @@ static const Setting SETTINGS[] = {
     {"launcher", "Launcher at start", "Launcher", "Shows this menu before the game starts.", 1, ORDER_END,
      0, OFF_ON, {"Off: hold L or R at start to open it.", NULL}, {"0", "1"},
      "Not on or off: the launcher takes it as on."},
+    {"launcher_bg", "Background image", NULL, "Uses user/bg.png on the SD card as the launcher background.", 1, ORDER_END,
+     0, OFF_ON, {"Off: dark mist background.", "On: loads user/bg.png if present."}, {"0", "1"},
+     NOT_ON_OFF},
 };
 enum { SETTING_COUNT = sizeof(SETTINGS) / sizeof(SETTINGS[0]) };
 
@@ -161,7 +167,7 @@ struct BbLauncher {
     int dirty;
     uint32_t *background; // the empty screen: ground and mist (drawn once)
     uint32_t *title_screen; // the background with the title
-    int bg_width, bg_height;
+    int bg_width, bg_height, bg_custom_state;
     unsigned char *glyph; // one glyph's coverage
     int ingame;           // the in-game menu (bb_launcher_set_ingame)
     int fps_live;         // in game, the frame rate changes at once (bb_launcher_set_live_fps)
@@ -1763,19 +1769,111 @@ static void draw_hints(BbLauncher *m, const Canvas *c)
     }
 }
 
+#ifdef __SWITCH__
+// Loads an optional user-supplied PNG wallpaper (user/bg.png) scaled cover-fit into `c`
+// with a smooth dark vignette so launcher text stays crisp and readable. Returns 1 on success.
+static int paint_custom_bg_png(const Canvas *c, const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    if (!png) { fclose(f); return 0; }
+    png_infop info = png_create_info_struct(png);
+    if (!info) { png_destroy_read_struct(&png, NULL, NULL); fclose(f); return 0; }
+    if (setjmp(png_jmpbuf(png))) {
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(f);
+        return 0;
+    }
+    png_init_io(png, f);
+    png_read_info(png, info);
+    const int sw = (int)png_get_image_width(png, info);
+    const int sh = (int)png_get_image_height(png, info);
+    const int color_type = png_get_color_type(png, info);
+    const int bit_depth = png_get_bit_depth(png, info);
+    if (sw <= 0 || sh <= 0 || sw > 4096 || sh > 4096) {
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(f);
+        return 0;
+    }
+    if (bit_depth == 16) png_set_strip_16(png);
+    if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
+    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(png);
+    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
+    if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_GRAY ||
+        color_type == PNG_COLOR_TYPE_PALETTE)
+        png_set_filler(png, 0xff, PNG_FILLER_AFTER);
+    if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
+        png_set_gray_to_rgb(png);
+    png_read_update_info(png, info);
+
+    uint8_t *src = malloc((size_t)sw * (size_t)sh * 4u);
+    png_bytep *rows = malloc((size_t)sh * sizeof(png_bytep));
+    if (!src || !rows) {
+        free(src);
+        free(rows);
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(f);
+        return 0;
+    }
+    for (int y = 0; y < sh; ++y) rows[y] = src + (size_t)y * (size_t)sw * 4u;
+    png_read_image(png, rows);
+    free(rows);
+    png_destroy_read_struct(&png, &info, NULL);
+    fclose(f);
+
+    // Cover-fit crop + smooth dark vignette for text contrast.
+    const int dw = c->w, dh = c->h;
+    const float sx_scale = (float)sw / (float)dw;
+    const float sy_scale = (float)sh / (float)dh;
+    const float scale = sx_scale < sy_scale ? sx_scale : sy_scale;
+    const float crop_w = (float)dw * scale;
+    const float crop_h = (float)dh * scale;
+    const float ox = ((float)sw - crop_w) * 0.5f;
+    const float oy = ((float)sh - crop_h) * 0.5f;
+
+    for (int y = 0; y < dh; ++y) {
+        const float fy = oy + ((float)y + 0.5f) * scale;
+        const int iy = fy < 0 ? 0 : (fy >= sh ? sh - 1 : (int)fy);
+        const float ny = (float)y / (float)dh;
+        const float ydim = 0.44f - 0.18f * smooth(0.55f, 1.0f, ny);
+        for (int x = 0; x < dw; ++x) {
+            const float fx = ox + ((float)x + 0.5f) * scale;
+            const int ix = fx < 0 ? 0 : (fx >= sw ? sw - 1 : (int)fx);
+            const float nx = ((float)x / (float)dw) * 2.0f - 1.0f;
+            const float dim = ydim * (1.0f - 0.28f * nx * nx);
+            const uint8_t *px = src + ((size_t)iy * (size_t)sw + (size_t)ix) * 4u;
+            const int r = (int)(px[0] * dim);
+            const int g = (int)(px[1] * dim);
+            const int b = (int)(px[2] * dim);
+            c->p[(size_t)y * (size_t)c->stride + (size_t)x] = pack(r, g, b);
+        }
+    }
+    free(src);
+    return 1;
+}
+#endif
+
 // The two grounds (plain, and with the title), made once per screen size.
 static void prepare_grounds(BbLauncher *m, int width, int height)
 {
-    if (!m->background || m->bg_width != width || m->bg_height != height) {
+    const int want_custom = !m->ingame && bb_launcher_value(m, "launcher_bg") != 0;
+    if (!m->background || m->bg_width != width || m->bg_height != height || m->bg_custom_state != want_custom) {
         free(m->background);
         free(m->title_screen);
         const size_t bytes = (size_t)width * (size_t)height * sizeof(uint32_t);
         m->background = malloc(bytes);
         m->title_screen = malloc(bytes);
         m->bg_width = width, m->bg_height = height;
+        m->bg_custom_state = want_custom;
         if (m->background) {
             const Canvas bg = {m->background, width, height, width};
-            paint_background(&bg);
+            int painted = 0;
+#ifdef __SWITCH__
+            if (want_custom)
+                painted = paint_custom_bg_png(&bg, "sdmc:/switch/sons-of-sparta-nx2/user/bg.png");
+#endif
+            if (!painted) paint_background(&bg);
         }
         if (m->background && m->title_screen) {
             memcpy(m->title_screen, m->background, bytes);

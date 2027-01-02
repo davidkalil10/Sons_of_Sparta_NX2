@@ -190,7 +190,7 @@ static int add_mods(BbLauncher *menu)
         if (entry->d_name[0] == '.' || strlen(entry->d_name) >= sizeof(g_mods[0].name)) continue;
         char probe[512];
         struct stat st;
-        if (snprintf(probe, sizeof(probe), BB_LAUNCHER_FOLDER "/mods/%s/dvdroot_ps4", entry->d_name) >=
+        if (snprintf(probe, sizeof(probe), BB_LAUNCHER_FOLDER "/mods/%s/Media", entry->d_name) >=
                 (int)sizeof(probe) ||
             stat(probe, &st) || !S_ISDIR(st.st_mode))
             continue;
@@ -220,7 +220,7 @@ static int add_mods(BbLauncher *menu)
     for (size_t i = 0; i < g_mod_count; ++i) {
         ModRow *mod = &g_mods[i];
         snprintf(mod->key, sizeof(mod->key), "mod:%s", mod->name);
-        snprintf(mod->help, sizeof(mod->help), "Files in mods/%s/dvdroot_ps4 replace the game's own.", mod->name);
+        snprintf(mod->help, sizeof(mod->help), "Files in mods/%s/Media replace the game's own.", mod->name);
         const BbLauncherRow row = {
             .key = mod->key,
             .label = mod->name,
@@ -239,7 +239,7 @@ static int add_mods(BbLauncher *menu)
         const BbLauncherRow none = {
             .key = "mod_folders",
             .label = "No mods found",
-            .help = "Put each mod in mods/<name>/dvdroot_ps4, next to config.ini.",
+            .help = "Put each mod in mods/<name>/Media, next to config.ini.",
             .count = 1,
             .values = {"none"},
             .shown = {"-"},
