@@ -1579,22 +1579,76 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
         switch (type) {
         default:
         case 0: {
-            // Sons of Sparta (Unity PS4): sceGnmSetPsShader's CB_SHADER_MASK (0x8f) header
-            // occasionally arrives as 0x00000001 followed by [0x0000008f, mask, 0xc00a1000...].
-            // Dropping the rest of the command buffer loses the trailing GPU fence label, causing
-            // Unity's ring allocator to leak 16 MiB every ~53 frames until 4.5 GiB direct-memory OOM.
-            // Recover the 3-dword SetContextReg(0x8f, mask) packet and continue executing the buffer.
-            if (!cp_cursor && dcb.size() >= 3 && header->raw == 0x00000001u && dcb[1] == 0x8fu) {
-                regs.color_shader_mask.raw = dcb[2];
-                pipe_dirty.Mark(0xA08Fu, 1);
-                static std::atomic<u32> recovered{0};
-                if (recovered.fetch_add(1, std::memory_order_relaxed) < 8) {
-                    LOG_WARNING(Render,
-                                "PM4 header 0x00000001 before CB_SHADER_MASK (0x8f={:#x}): recovered 3 dwords",
-                                dcb[2]);
+            // Sons of Sparta (Unity PS4): a single PM4 header dword occasionally arrives as
+            // 0x00000001 inside sceGnmSetPsShader (SetContextReg 0x8f / 0x203 / etc.) or an
+            // inline marker NOP ("SyncRTZ" etc.). Dropping the rest of the command buffer loses
+            // both the shader/V# bindings (causing garbage 4 GiB V# OOM on Select menu) and the
+            // trailing GPU fence label (causing Unity's ring allocator to leak 16 MiB/s until
+            // 4.5 GiB direct-memory OOM).
+            if (header->raw == 0x00000001u) {
+                // Case 1: 3-dword SetContextReg(reg, value) whose header 0xc0016900 became 0x1.
+                if (!cp_cursor && dcb.size() >= 3 && dcb[1] < 0x400u &&
+                    (dcb.size() == 3 || (dcb[3] >> 30) == 3u)) {
+                    const u32 synth[3] = {
+                        PM4Type3Header{PM4ItOpcode::SetContextReg, 1u,
+                                       PM4ShaderType::ShaderGraphics}
+                            .raw,
+                        dcb[1],
+                        dcb[2],
+                    };
+                    ApplyGraphicsRegisterPacket(regs, reinterpret_cast<const PM4Header*>(synth),
+                                                gfx_reg_checksum, &pipe_dirty);
+                    static std::atomic<u32> recovered_reg{0};
+                    if (recovered_reg.fetch_add(1, std::memory_order_relaxed) < 16) {
+                        LOG_WARNING(Render,
+                                    "PM4 header 0x00000001 before SetContextReg({:#x}={:#x}): recovered 3 dwords",
+                                    dcb[1], dcb[2]);
+                    }
+                    dcb = NextPacket(dcb, 3);
+                    continue;
                 }
-                dcb = NextPacket(dcb, 3);
-                continue;
+                // Case 2: corrupted inline marker/NOP (e.g. [0x1, 0x0, "SyncRTZ", ...]).
+                // Scan forward up to 32 dwords for a validated Type-3 packet chain to resync.
+                const std::size_t scan_limit = std::min<std::size_t>(dcb.size(), 32);
+                std::size_t resync = 0;
+                for (std::size_t k = 1; k < scan_limit; ++k) {
+                    const u32 w = dcb[k];
+                    if ((w >> 30) != 3u) {
+                        continue;
+                    }
+                    const std::size_t len = static_cast<std::size_t>(((w >> 16) & 0x3fffu) + 2u);
+                    if (k + len > dcb.size()) {
+                        continue;
+                    }
+                    if (k + len == dcb.size()) {
+                        resync = k;
+                        break;
+                    }
+                    const u32 next_w = dcb[k + len];
+                    const u32 next_t = next_w >> 30;
+                    if (next_t == 2u) {
+                        resync = k;
+                        break;
+                    }
+                    if (next_t == 3u) {
+                        const std::size_t next_len =
+                            static_cast<std::size_t>(((next_w >> 16) & 0x3fffu) + 2u);
+                        if (k + len + next_len <= dcb.size()) {
+                            resync = k;
+                            break;
+                        }
+                    }
+                }
+                if (resync != 0) {
+                    static std::atomic<u32> recovered_resync{0};
+                    if (recovered_resync.fetch_add(1, std::memory_order_relaxed) < 16) {
+                        LOG_WARNING(Render,
+                                    "PM4 header 0x00000001: resynced after {} dwords at {:#010x}",
+                                    resync, dcb[resync]);
+                    }
+                    dcb = NextPacket(dcb, resync);
+                    continue;
+                }
             }
             // bbport: a dword that is not a type 2 or 3 header (a command buffer the game was
             // already reusing) stopped the whole game. The rest of this buffer is dropped instead

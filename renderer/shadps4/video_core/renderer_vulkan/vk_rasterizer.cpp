@@ -3999,10 +3999,17 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 }
                 needs_barrier = true;
             } else {
-                const u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
+                u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
                 if (size != vsharp.GetSize()) {
                     LOG_ERROR(Render, "Clamped size from {} to {} for stage {:#x}",
                               vsharp.GetSize(), size, stage.pgm_hash);
+                    // On Switch 2 (3.8 GiB shared heap, 2 GiB pool windows), an unbounded/corrupt
+                    // V# clamped to >16 MiB can cross a pool window boundary and trigger a fatal
+                    // multi-GiB staging allocation in UnifiedCopy (ErrorOutOfDeviceMemory).
+                    constexpr u64 kMaxClampedBufferSize = 16ULL << 20;
+                    if (size > kMaxClampedBufferSize) {
+                        size = kMaxClampedBufferSize;
+                    }
                 }
                 const auto [buffer, offset] = buffer_cache.ObtainBuffer(
                     vsharp.base_address, size, desc.is_written, desc.is_formatted);

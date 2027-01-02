@@ -3835,6 +3835,16 @@ void BufferCache::ProcessUnifiedUnmaps() {
 }
 
 std::pair<const Buffer*, u64> BufferCache::UnifiedCopy(VAddr addr, u64 size, bool is_written) {
+    constexpr u64 kMaxUnifiedCopyBytes = 64ULL << 20;
+    if (size > kMaxUnifiedCopyBytes) {
+        static std::atomic<int> capped_log{0};
+        if (capped_log.fetch_add(1, std::memory_order_relaxed) < 8) {
+            std::printf("Guest memory: capping oversized UnifiedCopy %#llx+%llu to %llu MiB\n",
+                        static_cast<unsigned long long>(addr), static_cast<unsigned long long>(size),
+                        static_cast<unsigned long long>(kMaxUnifiedCopyBytes >> 20));
+        }
+        size = kMaxUnifiedCopyBytes;
+    }
     static std::atomic<int> reported{0};
     if (reported.fetch_add(1, std::memory_order_relaxed) < 8) {
         std::printf("Guest memory: %#llx+%llu is not in one mapping of the pool; a %s copy is bound\n",
