@@ -1809,11 +1809,10 @@ int main(int argc, char **argv)
     // are still here to check them against: before relocation and the patches. config.ini cheats =
     // off turns the whole table off (the launcher's "Use cheats"). Every cheat is read either way and
     // kept for the in-game menu, which switches them while the game runs (bb_user_cheats_sync).
-    // Bloodborne-specific user cheats/patches are skipped until Sons of Sparta patches exist.
-    if (stage.patches_size) {
+    {
         char cheats[16] = "";
         int use = !(bb_config_get(SETTINGS_PATH, "cheats", cheats, sizeof(cheats)) && !strcmp(cheats, "off"));
-        bb_user_cheats_apply(&stage.boot, stage.patches, stage.patches_size, image, BB_DIR, "01.00", use,
+        bb_user_cheats_apply(&stage.boot, stage.patches, stage.patches_size, image, BB_DIR, "01.01", use,
                              report);
     }
     free(stage.boot.image);
