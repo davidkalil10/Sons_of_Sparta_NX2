@@ -318,3 +318,22 @@ No Run 12, **todos os 4 módulos linkados (`libc.prx`, `libSceFios2.prx`, `PS4Ut
 - Adicionado `bb_switch_recomp_nro_unload()` (`ldrRoUnloadNro` + `ldrRoExit`) em [bb_switch_recomp_nro.c](runner/bootrun/source/bb_switch_recomp_nro.c) chamado no `return_to_launcher()` em `main.c`.
 - Mantido **`frame_gen = off`** como padrão recomendado (testes na bateria mostraram que o LSFG 2× adiciona overhead perceptível sem ganho real de fluidez no estado atual).
 - Publicada a release oficial **`v0.2.1`**.
+
+---
+
+## 2027-01-01 — **`v0.2.2`**: Exit-to-Launcher Limpo (0 Threads Restantes em 585 ms), `VMOVNTPS/PD/DQ` e 38–52 FPS na Bateria!
+
+### 1. Correção Completa do "Exit to Launcher" (`+ / -`) (`2b08963`, `87307ef`)
+- Logs anteriores mostravam `38 game thread(s) still running after 5034 ms (forced)` bloqueadas em `sos_posix_sem_wait`, `sos_sce_pthread_sem_wait`, `sos_umtx_op` e `kernel_usleep` (em `runner/hle/bb_switch_unity_hle.inc` e `runner/hle/bb_switch_hle.c`), impedindo o retorno ao launcher.
+- Redirecionado `sos_posix_sem_wait` para `sos_posix_sem_timedwait(sem, NULL)` e fatiadas todas as esperas (`sos_posix_sem_timedwait`, `sos_umtx_op`, `kernel_usleep`, `posix_sleep`) em fatias de `100 ms` verificando `bb_leave_requested()` + `bb_leave_skip_wait(0)`.
+- **Verificado no Switch 2 (`sos-diagnostic-178.log`):**
+  - `Leave: every game thread ended (484 ms, forced)`
+  - `Leave: stopped in 585 ms; 0 thread(s) still running`
+  - `Recompiled NRO: unload 0xa3e0000 -> 0x0`
+  - `Leave: relaunching sdmc:/switch/sons-of-sparta-nx2/sons-of-sparta-nx2.nro with the launcher open`
+
+### 2. `VMOVNTPS/PD/DQ` no `bbrecomp` + Perfil Real de Performance (`game_v5.nro` PGO)
+- Adicionadas instruções `VMOVNTPS`, `VMOVNTPD` e `VMOVNTDQ` nativas em `recomp/bloodborne-recomp/tools/recomp/bbrecomp.c`.
+- Com `game_v5.nro` PGO (`8.032` funções: `8.000 eboot.bin + 18 hotspots PGO + 14 micro-leaves verificadas da PRX`), os bounces no tradutor caíram pela metade (`934k/s → ~407–519k/s`) e as chamadas nativas AOT dobraram (`494k/s → 800k–1.075k/s`).
+- **FPS real medido em `sos-diagnostic-178.log` (`278` amostras na bateria a `1700 MHz` reais):** média **`38.0 FPS`**, mediana **`39.0 FPS`**, pico **`52.6 FPS`** na bateria (`40–48 °C`) e **`37–51.6 FPS`** no carregador!
+- Publicada a release oficial **`v0.2.2`**.
