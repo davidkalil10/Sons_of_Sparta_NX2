@@ -559,16 +559,11 @@ static int sos_posix_sem_destroy(SosSem **sem)
     return 0;
 }
 
+static int sos_posix_sem_timedwait(SosSem **sem, const struct timespec *abstime);
+
 static int sos_posix_sem_wait(SosSem **sem)
 {
-    SosSem *s = sos_sem_acquire(sem);
-    if (!s) return -1;
-    pthread_mutex_lock(&s->lock);
-    while (s->value <= 0) pthread_cond_wait(&s->cond, &s->lock);
-    --s->value;
-    pthread_mutex_unlock(&s->lock);
-    sos_sem_release(s);
-    return 0;
+    return sos_posix_sem_timedwait(sem, NULL);
 }
 
 static int sos_posix_sem_trywait(SosSem **sem)
@@ -605,7 +600,7 @@ static int sos_posix_sem_timedwait(SosSem **sem, const struct timespec *abstime)
     pthread_mutex_lock(&s->lock);
     int rc = 0;
     while (s->value <= 0) {
-        if (bb_leave_requested()) { errno = EINTR; rc = -1; break; }
+        if (bb_leave_requested()) { bb_leave_skip_wait(0); errno = EINTR; rc = -1; break; }
         struct timespec slice;
         clock_gettime(CLOCK_REALTIME, &slice);
         slice.tv_nsec += 100000000L; // 100 ms max slice so threads exit promptly on leave
@@ -1074,7 +1069,7 @@ static int32_t sos_umtx_op(void *obj, int32_t op, uint64_t val, void *uaddr, voi
         int64_t rem_ns = sos_umtx_timeout_ns(uaddr, uaddr2);
         if (rem_ns == 0) { errno = ETIMEDOUT; return -1; }
         for (;;) {
-            if (bb_leave_requested()) { errno = EINTR; return -1; }
+            if (bb_leave_requested()) { bb_leave_skip_wait(0); errno = EINTR; return -1; }
             if (op == 2 && __atomic_load_n((uint64_t *)obj, __ATOMIC_ACQUIRE) != val) return 0;
             if (op != 2 && __atomic_load_n((uint32_t *)obj, __ATOMIC_ACQUIRE) != (uint32_t)val) return 0;
             const int64_t slice = (rem_ns < 0 || rem_ns > 100000000LL) ? 100000000LL : rem_ns;
@@ -1105,7 +1100,7 @@ static int32_t sos_umtx_op(void *obj, int32_t op, uint64_t val, void *uaddr, voi
         int64_t rem_ns = sos_umtx_timeout_ns(uaddr, uaddr2);
         if (rem_ns == 0) { errno = ETIMEDOUT; return -1; }
         for (;;) {
-            if (bb_leave_requested()) { errno = EINTR; return -1; }
+            if (bb_leave_requested()) { bb_leave_skip_wait(0); errno = EINTR; return -1; }
             cur = __atomic_load_n((uint32_t *)obj, __ATOMIC_ACQUIRE);
             if ((cur & 0x7fffffffu) != 0) return 0;
             const int64_t slice = (rem_ns < 0 || rem_ns > 100000000LL) ? 100000000LL : rem_ns;

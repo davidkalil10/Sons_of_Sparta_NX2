@@ -785,7 +785,7 @@ static int32_t kernel_usleep(uint32_t microseconds)
 {
     uint64_t rem_us = microseconds;
     while (rem_us > 0) {
-        if (bb_leave_requested()) return 0;
+        if (bb_leave_requested()) { bb_leave_skip_wait(0); return 0; }
         const uint64_t chunk_us = rem_us > 100000ULL ? 100000ULL : rem_us;
         struct timespec remaining = {
             .tv_sec = (time_t)(chunk_us / 1000000ULL),
@@ -804,10 +804,12 @@ static int32_t kernel_usleep(uint32_t microseconds)
 static uint32_t posix_sleep(uint32_t seconds)
 {
     if (!seconds) return 0;
-    struct timespec remaining = { .tv_sec = seconds };
-    if (!sleep_once(&remaining)) return 0;
-    // The POSIX return value on interruption is the unslept seconds.
-    return (uint32_t)remaining.tv_sec + (remaining.tv_nsec != 0);
+    for (uint32_t i = 0; i < seconds * 10u; ++i) {
+        if (bb_leave_requested()) { bb_leave_skip_wait(0); return seconds - i / 10u; }
+        struct timespec slice = {0, 100000000L};
+        sleep_once(&slice);
+    }
+    return 0;
 }
 
 static int32_t guest_gettimeofday(GuestTimeval *out, GuestTimezone *zone)
