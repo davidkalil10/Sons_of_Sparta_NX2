@@ -1894,6 +1894,13 @@ static void copy_ground(const Canvas *c, const uint32_t *ground)
     }
 }
 
+void bb_launcher_invalidate_bg(BbLauncher *m)
+{
+    if (!m) return;
+    m->bg_custom_state = -1;
+    m->dirty = 1;
+}
+
 void bb_launcher_draw(BbLauncher *m, uint32_t *pixels, int width, int height, int stride)
 {
     hold_rows(m);

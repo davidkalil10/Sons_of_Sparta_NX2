@@ -51,6 +51,8 @@ static unsigned g_serial;
 static unsigned g_seen;
 static int g_notice_open;
 static int g_relaunch;
+static int g_bg_refresh;
+static char g_bg_url[1024];
 
 static char g_status_text[192];
 static char g_status_detail[256];
@@ -554,6 +556,115 @@ static int notice_cancel(void *context, BbLauncher *menu)
     return BB_LAUNCHER_RESULT_NONE;
 }
 
+static void *bg_download_worker(void *arg)
+{
+    (void)arg;
+    char err[192] = "";
+    int sock_ok = 0;
+#ifdef __SWITCH__
+    if (R_SUCCEEDED(socketInitializeDefault())) sock_ok = 1;
+    else {
+        set_status(UPD_FAILED, "Network init failed", "Check Wi-Fi connection on Switch 2.");
+        goto out;
+    }
+#endif
+    set_status(UPD_WORKING, "Downloading background...", "Fetching PNG from bg_url...");
+    mkdir("sdmc:/switch/sons-of-sparta-nx2/user", 0755);
+    const char *tmp_path = "sdmc:/switch/sons-of-sparta-nx2/user/bg.png.tmp";
+    const char *dst_path = "sdmc:/switch/sons-of-sparta-nx2/user/bg.png";
+    FILE *f = fopen(tmp_path, "wb");
+    if (!f) {
+        set_status(UPD_FAILED, "Could not create bg.png.tmp", "Check SD card permissions.");
+        goto out;
+    }
+    size_t got = 0;
+    const int rc = https_get(g_bg_url, f, NULL, 0, &got, err, sizeof(err));
+    fclose(f);
+    if (rc != 0 || got < 64) {
+        remove(tmp_path);
+        set_status(UPD_FAILED, "Background download failed", err[0] ? err : "Check bg_url in config.ini.");
+        goto out;
+    }
+    // Verify PNG magic signature before replacing user/bg.png.
+    FILE *chk = fopen(tmp_path, "rb");
+    unsigned char magic[8] = {0};
+    const int ok_png = chk && fread(magic, 1, 8, chk) == 8 &&
+                       magic[0] == 0x89 && magic[1] == 'P' && magic[2] == 'N' && magic[3] == 'G';
+    if (chk) fclose(chk);
+    if (!ok_png) {
+        remove(tmp_path);
+        set_status(UPD_FAILED, "File is not a PNG image", "bg_url must point to a direct PNG image.");
+        goto out;
+    }
+    remove(dst_path);
+    if (rename(tmp_path, dst_path) != 0) {
+        remove(tmp_path);
+        set_status(UPD_FAILED, "Could not save user/bg.png", "Check SD card free space.");
+        goto out;
+    }
+    pthread_mutex_lock(&g_lock);
+    g_bg_refresh = 1;
+    pthread_mutex_unlock(&g_lock);
+    char detail[128];
+    snprintf(detail, sizeof(detail), "Saved %zu KiB to user/bg.png.", got >> 10);
+    set_status(UPD_DONE, "Background updated!", detail);
+out:
+#ifdef __SWITCH__
+    if (sock_ok) socketExit();
+#endif
+    pthread_mutex_lock(&g_lock);
+    g_worker_done = 1;
+    pthread_mutex_unlock(&g_lock);
+    return NULL;
+}
+
+static int activate_bg_download(void *context, BbLauncher *menu)
+{
+    (void)context;
+    if (g_thread_live) return BB_LAUNCHER_RESULT_NONE;
+
+    g_bg_url[0] = '\0';
+    if (g_config_path[0])
+        bb_config_get(g_config_path, "bg_url", g_bg_url, sizeof(g_bg_url));
+    if (!g_bg_url[0]) {
+        pthread_mutex_lock(&g_lock);
+        g_phase = UPD_FAILED;
+        g_worker_done = 1;
+        snprintf(g_status_text, sizeof(g_status_text), "No bg_url set in config.ini");
+        snprintf(g_status_detail, sizeof(g_status_detail), "Add: bg_url = https://... (direct PNG link)");
+        ++g_serial;
+        pthread_mutex_unlock(&g_lock);
+        g_notice_open = 1;
+        g_seen = 0;
+        bb_launcher_updater_tick(menu);
+        return BB_LAUNCHER_RESULT_NONE;
+    }
+
+    pthread_mutex_lock(&g_lock);
+    g_cancel = 0;
+    g_worker_done = 0;
+    g_bg_refresh = 0;
+    g_phase = UPD_WORKING;
+    snprintf(g_status_text, sizeof(g_status_text), "Starting download...");
+    snprintf(g_status_detail, sizeof(g_status_detail), "Downloading user/bg.png...");
+    ++g_serial;
+    pthread_mutex_unlock(&g_lock);
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 512 * 1024);
+    if (pthread_create(&g_thread, &attr, bg_download_worker, NULL) == 0) {
+        g_thread_live = 1;
+    } else {
+        set_status(UPD_FAILED, "Could not start download thread", "");
+    }
+    pthread_attr_destroy(&attr);
+    g_notice_open = 1;
+    g_seen = 0;
+    bb_launcher_updater_tick(menu);
+    return BB_LAUNCHER_RESULT_NONE;
+}
+
 static int activate_update(void *context, BbLauncher *menu)
 {
     (void)context;
@@ -639,22 +750,38 @@ void bb_launcher_updater_add(BbLauncher *menu, const char *config_path, const ch
         .activate = activate_update,
     };
     bb_launcher_add_row(menu, page, &go_row);
+
+    const BbLauncherRow bg_row = {
+        .key = "download_bg",
+        .label = "Download background",
+        .help = "Downloads PNG from config.ini bg_url into user/bg.png and applies it live.",
+        .count = 1,
+        .values = {""},
+        .shown = {"Press A"},
+        .index = 0,
+        .activate = activate_bg_download,
+    };
+    bb_launcher_add_row(menu, page, &bg_row);
 }
 
 void bb_launcher_updater_tick(BbLauncher *menu)
 {
     if (!menu) return;
-    int done = 0, phase = 0;
+    int done = 0, phase = 0, refresh_bg = 0;
     unsigned serial = 0;
     pthread_mutex_lock(&g_lock);
     done = g_worker_done;
     phase = g_phase;
     serial = g_serial;
+    refresh_bg = g_bg_refresh;
+    g_bg_refresh = 0;
     if (serial != g_seen) {
         snprintf(g_notice_text, sizeof(g_notice_text), "%s", g_status_text);
         snprintf(g_notice_detail, sizeof(g_notice_detail), "%s", g_status_detail);
     }
     pthread_mutex_unlock(&g_lock);
+
+    if (refresh_bg) bb_launcher_invalidate_bg(menu);
 
     if (done && g_thread_live) {
         pthread_join(g_thread, NULL);

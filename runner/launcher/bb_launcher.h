@@ -216,3 +216,4 @@ unsigned bb_config_overlay(const char *path, int *on);
 unsigned bb_config_overlay_parse(const char *names);
 // Their names, comma separated ("" for none).
 void bb_config_overlay_text(unsigned items, char *out, size_t size);
+void bb_launcher_invalidate_bg(BbLauncher *menu);
