@@ -605,12 +605,26 @@ static int sos_posix_sem_timedwait(SosSem **sem, const struct timespec *abstime)
     pthread_mutex_lock(&s->lock);
     int rc = 0;
     while (s->value <= 0) {
-        if (abstime) {
-            int w = pthread_cond_timedwait(&s->cond, &s->lock, &norm);
-            if (w != 0) { errno = (w == ETIMEDOUT) ? ETIMEDOUT : w; rc = -1; break; }
-        } else {
-            pthread_cond_wait(&s->cond, &s->lock);
+        if (bb_leave_requested()) { errno = EINTR; rc = -1; break; }
+        struct timespec slice;
+        clock_gettime(CLOCK_REALTIME, &slice);
+        slice.tv_nsec += 100000000L; // 100 ms max slice so threads exit promptly on leave
+        if (slice.tv_nsec >= 1000000000L) {
+            slice.tv_sec += 1;
+            slice.tv_nsec -= 1000000000L;
         }
+        int bounded_by_abstime = 0;
+        if (abstime && (norm.tv_sec < slice.tv_sec ||
+                        (norm.tv_sec == slice.tv_sec && norm.tv_nsec <= slice.tv_nsec))) {
+            slice = norm;
+            bounded_by_abstime = 1;
+        }
+        int w = pthread_cond_timedwait(&s->cond, &s->lock, &slice);
+        if (w == ETIMEDOUT) {
+            if (bounded_by_abstime) { errno = ETIMEDOUT; rc = -1; break; }
+            continue;
+        }
+        if (w != 0) { errno = w; rc = -1; break; }
     }
     if (rc == 0) --s->value;
     pthread_mutex_unlock(&s->lock);
@@ -1057,15 +1071,24 @@ static int32_t sos_umtx_op(void *obj, int32_t op, uint64_t val, void *uaddr, voi
     {
         if (op == 2 && __atomic_load_n((uint64_t *)obj, __ATOMIC_ACQUIRE) != val) return 0;
         if (op != 2 && __atomic_load_n((uint32_t *)obj, __ATOMIC_ACQUIRE) != (uint32_t)val) return 0;
-        const int64_t timeout_ns = sos_umtx_timeout_ns(uaddr, uaddr2);
-        if (timeout_ns == 0) { errno = ETIMEDOUT; return -1; }
+        int64_t rem_ns = sos_umtx_timeout_ns(uaddr, uaddr2);
+        if (rem_ns == 0) { errno = ETIMEDOUT; return -1; }
+        for (;;) {
+            if (bb_leave_requested()) { errno = EINTR; return -1; }
+            if (op == 2 && __atomic_load_n((uint64_t *)obj, __ATOMIC_ACQUIRE) != val) return 0;
+            if (op != 2 && __atomic_load_n((uint32_t *)obj, __ATOMIC_ACQUIRE) != (uint32_t)val) return 0;
+            const int64_t slice = (rem_ns < 0 || rem_ns > 100000000LL) ? 100000000LL : rem_ns;
 #ifdef __SWITCH__
-        uint32_t rc = svcWaitForAddress(obj, 2 /* WaitIfEqual */, (int64_t)(int32_t)(uint32_t)val, timeout_ns);
-        if (rc == 0xea01u) { errno = ETIMEDOUT; return -1; }
+            uint32_t rc = svcWaitForAddress(obj, 2 /* WaitIfEqual */, (int64_t)(int32_t)(uint32_t)val, slice);
+            if (rc != 0xea01u) return 0;
 #else
-        bb_futex_wait((BbFutexWord *)obj, (uint32_t)val, timeout_ns);
+            if (bb_futex_wait((BbFutexWord *)obj, (uint32_t)val, slice) == 0) return 0;
 #endif
-        return 0;
+            if (rem_ns > 0) {
+                rem_ns -= slice;
+                if (rem_ns <= 0) { errno = ETIMEDOUT; return -1; }
+            }
+        }
     }
     case 3:  // UMTX_OP_WAKE
     case 16: // UMTX_OP_WAKE_PRIVATE
@@ -1079,15 +1102,24 @@ static int32_t sos_umtx_op(void *obj, int32_t op, uint64_t val, void *uaddr, voi
     {
         uint32_t cur = __atomic_load_n((uint32_t *)obj, __ATOMIC_ACQUIRE);
         if ((cur & 0x7fffffffu) != 0) return 0;
-        const int64_t timeout_ns = sos_umtx_timeout_ns(uaddr, uaddr2);
-        if (timeout_ns == 0) { errno = ETIMEDOUT; return -1; }
+        int64_t rem_ns = sos_umtx_timeout_ns(uaddr, uaddr2);
+        if (rem_ns == 0) { errno = ETIMEDOUT; return -1; }
+        for (;;) {
+            if (bb_leave_requested()) { errno = EINTR; return -1; }
+            cur = __atomic_load_n((uint32_t *)obj, __ATOMIC_ACQUIRE);
+            if ((cur & 0x7fffffffu) != 0) return 0;
+            const int64_t slice = (rem_ns < 0 || rem_ns > 100000000LL) ? 100000000LL : rem_ns;
 #ifdef __SWITCH__
-        uint32_t rc = svcWaitForAddress(obj, 2, (int64_t)(int32_t)cur, timeout_ns);
-        if (rc == 0xea01u) { errno = ETIMEDOUT; return -1; }
+            uint32_t rc = svcWaitForAddress(obj, 2, (int64_t)(int32_t)cur, slice);
+            if (rc != 0xea01u) return 0;
 #else
-        bb_futex_wait((BbFutexWord *)obj, cur, timeout_ns);
+            if (bb_futex_wait((BbFutexWord *)obj, cur, slice) == 0) return 0;
 #endif
-        return 0;
+            if (rem_ns > 0) {
+                rem_ns -= slice;
+                if (rem_ns <= 0) { errno = ETIMEDOUT; return -1; }
+            }
+        }
     }
     case 20: // UMTX_OP_SEM_WAKE
     case 24: // UMTX_OP_SEM2_WAKE

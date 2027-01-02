@@ -783,15 +783,22 @@ static int sleep_once(struct timespec *remaining)
 
 static int32_t kernel_usleep(uint32_t microseconds)
 {
-    struct timespec remaining = {
-        .tv_sec = microseconds / 1000000,
-        .tv_nsec = (long)(microseconds % 1000000) * 1000,
-    };
-    int error;
-    do {
-        error = sleep_once(&remaining);
-    } while (error == EINTR);
-    return error ? (int32_t)0x80020005 : 0;
+    uint64_t rem_us = microseconds;
+    while (rem_us > 0) {
+        if (bb_leave_requested()) return 0;
+        const uint64_t chunk_us = rem_us > 100000ULL ? 100000ULL : rem_us;
+        struct timespec remaining = {
+            .tv_sec = (time_t)(chunk_us / 1000000ULL),
+            .tv_nsec = (long)((chunk_us % 1000000ULL) * 1000ULL),
+        };
+        int error;
+        do {
+            error = sleep_once(&remaining);
+        } while (error == EINTR && !bb_leave_requested());
+        if (error && error != EINTR) return (int32_t)0x80020005;
+        rem_us -= chunk_us;
+    }
+    return 0;
 }
 
 static uint32_t posix_sleep(uint32_t seconds)

@@ -664,6 +664,7 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
     switch (m) {
     case M(MOVAPS): case M(MOVUPS): case M(MOVAPD): case M(MOVUPD): case M(MOVDQA): case M(MOVDQU):
     case M(VMOVAPS): case M(VMOVUPS): case M(VMOVAPD): case M(VMOVUPD): case M(VMOVDQA): case M(VMOVDQU):
+    case M(VMOVNTPS): case M(VMOVNTPD): case M(VMOVNTDQ):
     case M(LDDQU): case M(VLDDQU):
         if (!vread(off, in, &in->op[1], &a) || !vwrite(off, in, &in->op[0], a.s, in->op[0].size, &s)) return 0;
         emit("%s\n", s.s);
