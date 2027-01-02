@@ -746,14 +746,11 @@ static void writes_free(Write *w, size_t count)
 // bb_switch_cpu_register registers that tail as code too.
 #define PS4_PAGE 0x4000ull
 
-// Where the eboot's own code and data are: its loadable segments (an executable one with its last
-// page's tail) below the first linked module.
+// Where the game's code and data are: all loadable segments in the prepared image
+// (including pre-linked PRXs such as Unity's Il2cppUserAssemblies.prx).
 static int in_eboot(const BbBoot *boot, uint64_t offset, uint64_t bytes)
 {
-    uint64_t end = boot->size;
-    for (size_t i = 0; i < boot->module_count; ++i)
-        if (boot->modules[i].base && boot->modules[i].base < end)
-            end = boot->modules[i].base;
+    const uint64_t end = boot->size;
     if (!bytes || offset >= end || bytes > end - offset)
         return 0;
     for (size_t i = 0; i < boot->load_count; ++i) {
