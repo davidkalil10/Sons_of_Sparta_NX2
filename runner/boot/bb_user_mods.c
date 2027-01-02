@@ -438,8 +438,10 @@ static size_t cheat_files(const char *folder, const char *app_version, CheatFile
         const char *id = json_text(&root, "id"), *version = json_text(&root, "version");
         const char *process = json_text(&root, "process");
         const Json *mods = json_get(&root, "mods");
+        const int sos_ver_ok = id && !strcmp(id, "CUSA57767") && version &&
+                               (!strcmp(version, "01.00") || !strcmp(version, "01.01") || !strcmp(version, "01.02"));
         if (!mods || mods->type != J_ARRAY || !bloodborne_id(id) || !version ||
-            strcmp(version, app_version) || (process && strcasecmp(process, "eboot.bin"))) {
+            (!sos_ver_ok && strcmp(version, app_version)) || (process && strcasecmp(process, "eboot.bin"))) {
             if (report && mods && mods->type == J_ARRAY)
                 report("Cheats: %s is for %s %s %s, not this game's %s eboot.bin; not used\n",
                        names[i], id ? id : "another game", version ? version : "?",
