@@ -254,20 +254,27 @@ static void install_bundled_cheats(void)
 {
 #ifdef __SWITCH__
     const char *dst = BB_LAUNCHER_FOLDER "/user/cheats/CUSA57767_01.01.json";
-    struct stat st;
-    if (stat(dst, &st) == 0) return;
     FILE *src = fopen("romfs:/cheats/CUSA57767_01.01.json", "rb");
     if (!src) return;
+    char sbuf[8192];
+    const size_t sn = fread(sbuf, 1, sizeof(sbuf), src);
+    fclose(src);
+    if (!sn) return;
+    // Skip write only if the SD card already holds the exact same bundled cheat file.
+    FILE *cur = fopen(dst, "rb");
+    if (cur) {
+        char dbuf[8192];
+        const size_t dn = fread(dbuf, 1, sizeof(dbuf), cur);
+        fclose(cur);
+        if (dn == sn && memcmp(sbuf, dbuf, sn) == 0) return;
+    }
     mkdir(BB_LAUNCHER_FOLDER "/user", 0755);
     mkdir(BB_LAUNCHER_FOLDER "/user/cheats", 0755);
     FILE *out = fopen(dst, "wb");
     if (out) {
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), src)) > 0) fwrite(buf, 1, n, out);
+        fwrite(sbuf, 1, sn, out);
         fclose(out);
     }
-    fclose(src);
 #endif
 }
 
